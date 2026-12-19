@@ -1,4 +1,4 @@
-"""Activities defined in configuration.yaml, through HA Core, the integration and the provider.
+"""YAML and dashboard activities through HA Core, the integration and the provider.
 
 Runs inside a disposable Home Assistant Core container with networking disabled,
 with the fixture APNs transport, which never contacts Apple:
@@ -6,7 +6,7 @@ with the fixture APNs transport, which never contacts Apple:
     docker run --rm --network none -v "$PWD:/repo:ro" --entrypoint python3 \
         ghcr.io/home-assistant/home-assistant:2026.11.0 /repo/Tests/homeassistant/run_custom_smoke.py
 
-It takes about 15 seconds, because it waits out the real update throttle.
+It takes about 25 seconds because it waits out the real update throttle twice.
 """
 
 import asyncio
@@ -78,6 +78,7 @@ async def test_core(config_path: Path):
         admin = await hass.auth.async_create_user("Fixture admin", group_ids=[GROUP_ID_ADMIN])
         owner = await hass.auth.async_create_user("Phone owner", group_ids=[GROUP_ID_USER])
         access = hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(owner, CLIENT_ID))
+        admin_access = hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(admin, CLIENT_ID))
         assert admin.is_admin
 
         hass.states.async_set("sensor.washer", "idle", {"program": "Cotton 40°"})
@@ -158,6 +159,74 @@ async def test_core(config_path: Path):
             assert reloaded["activities"][0]["enabled"] is False
             assert events() == ["start", "update", "update", "end"], events()
             assert "dismissal-date" not in transport.requests[-1]["body"]["aps"], "default dismissal"
+
+            admin_socket = await Socket.open(client, admin_access)
+            admin_socket.next += 1
+            await admin_socket.socket.send_json({"id": admin_socket.next, "type": "get_panels"})
+            panels = (await admin_socket.socket.receive_json(timeout=10))["result"]
+            panel = panels["home-live-activities"]
+            assert panel["require_admin"]
+            module = panel["config"]["_panel_custom"]["module_url"]
+            async with client.get(f"http://127.0.0.1:8123{module}") as response:
+                assert response.status == 200 and "customElements.define" in await response.text()
+
+            definition = {
+                "id": "dryer", "name": "Dryer", "enabled": False, "devices": [new["device_id"]],
+                "active": "{{ is_state('sensor.dryer', 'running') }}", "title": "Dryer cycle",
+                "progress": "{{ states('sensor.dryer_progress') }}", "style": "progress",
+                "compact": "Drying", "min_update_seconds": 10,
+            }
+            edit = {"activity_id": "dryer", "expected": None, "definition": definition}
+            for command, args in (
+                ("read", {}), ("edit", edit), ("preview", {"definition": definition}), ("entities", {}),
+            ):
+                denied = await phone(f"dashboard/{command}", **args)
+                assert denied["error"]["code"] == "unauthorized", denied
+
+            before_dashboard = len(events())
+            hass.states.async_set("sensor.dryer", "running")
+            hass.states.async_set("sensor.dryer_progress", "42")
+            assert "sensor.dryer" in (await admin_socket("dashboard/entities"))["result"]
+            preview = (await admin_socket("dashboard/preview", definition=definition))["result"]
+            assert preview["active"] and preview["content"]["progress"] == 0.42
+            assert len(events()) == before_dashboard, "preview never dispatches"
+            invalid = await admin_socket("dashboard/edit", **{**edit, "definition": {**definition, "active": "{{ }}"}})
+            assert invalid["error"]["code"] == "invalid_field"
+            created = (await admin_socket("dashboard/edit", **edit))["result"]
+            entries = {item["id"]: item for item in created["activities"]}
+            assert entries["washer"]["source"] == "yaml" and entries["dryer"]["source"] == "dashboard"
+            for secret in (P2S, OLD_P2S, UPDATE, SECRET, owner.id):
+                assert secret not in json.dumps(created)
+            refused = await admin_socket("dashboard/edit", activity_id="washer",
+                                         expected=entries["washer"]["definition"], definition=None)
+            assert refused["error"]["code"] == "not_allowed"
+            duplicate = await admin_socket("dashboard/edit", **edit)
+            assert duplicate["error"]["code"] == "conflict"
+            await hass.async_block_till_done()
+            assert len(events()) == before_dashboard, "disabled activities never dispatch"
+            enabled = (await admin_socket("dashboard/edit", **{
+                **edit, "expected": entries["dryer"]["definition"], "definition": {**definition, "enabled": True},
+            }))["result"]
+            current = next(item["definition"] for item in enabled["activities"] if item["id"] == "dryer")
+            await hass.async_block_till_done()
+            assert events()[before_dashboard:] == ["start"]
+            aps = transport.requests[-1]["body"]["aps"]
+            assert aps["content-state"]["payload"]["custom"]["compact"] == "Drying"
+            assert transport.requests[-1]["url"].endswith(P2S)
+            await phone("activity/associate", device_id=new["device_id"], lifecycle_id=aps["attributes"]["lifecycleID"],
+                        activitykit_id="fixture-dryer", token=UPDATE, state="active")
+
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            persisted = (await admin_socket("dashboard/read"))["result"]
+            assert any(item["definition"] == current for item in persisted["activities"])
+            assert events()[before_dashboard:] == ["start"], "reload keeps the same run"
+            await hass.services.async_call(DOMAIN, "reload", {}, blocking=True)
+            deleted = (await admin_socket("dashboard/edit", activity_id="dryer", expected=current, definition=None))["result"]
+            assert [item["id"] for item in deleted["activities"]] == ["washer"]
+            await hass.async_block_till_done()
+            assert events()[before_dashboard:] == ["start", "end"]
+            await admin_socket.socket.close()
 
             from custom_components.home_live_activities.diagnostics import async_get_config_entry_diagnostics
             diagnostics = json.dumps(await async_get_config_entry_diagnostics(hass, entry), default=str)

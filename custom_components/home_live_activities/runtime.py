@@ -25,6 +25,8 @@ from .core.contract import ContractError
 from .core.engine import Engine, ProviderResult
 
 LOG = logging.getLogger(__name__)
+DOMAIN = "home_live_activities"
+RUNTIME = f"{DOMAIN}_runtime"
 CONF_PROVIDER_URL = "provider_url"
 CONF_PROVIDER_TOKEN = "provider_token"
 CONF_PROVIDER_ENVIRONMENT = "provider_environment"
@@ -114,7 +116,7 @@ class Runtime:
         self.custom = CustomActivities(
             self.hass, self.engine, self._save,
             lambda coroutine, name: self.entry.async_create_task(self.hass, coroutine, name))
-        await self.custom.async_load(self._activities_yaml)
+        await self.custom.async_initialize(self._activities_yaml)
         self._unsubs.append(async_track_time_interval(self.hass, self._due, DUE_INTERVAL, name="home_live_activities due"))
         self._unsubs.append(async_track_time_interval(self.hass, self._waste_tick, WASTE_INTERVAL,
                                                       name="home_live_activities waste"))
@@ -122,7 +124,7 @@ class Runtime:
 
     async def async_stop(self) -> None:
         if self.custom:
-            self.custom.async_stop()
+            await self.custom.async_stop()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()

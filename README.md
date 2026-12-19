@@ -41,7 +41,7 @@ In **Settings → Devices & services → Home Live Activities → Configure**, s
 
 1. Build the **HomeAssistantAddon** scheme in Xcode for an iPhone on **iOS 17.4 or later**. Connecting the app requires a reachable HTTPS Home Assistant URL and the OAuth client and callback settings. [Signing and onboarding](docs/home-assistant-onboarding.md#configure-a-signed-iphone-build)
 2. In the app, open **Servers → Add server**, sign in, then select **Register this iPhone** from the server details.
-3. For waste reminders, save your calendar or sensor mapping and select **Use this iPhone for waste reminders** as an administrator. For other activities, add a definition under `home_live_activities.activities` in `configuration.yaml` and run the integration's **Reload activities** action. [Custom activity examples](docs/custom-activities.md)
+3. For waste reminders, save your calendar or sensor mapping and select **Use this iPhone for waste reminders** as an administrator. For custom activities, open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity**. Set the trigger and recipients, compose the iPhone content, and render a preview before enabling it. [Dashboard and YAML examples](docs/custom-activities.md)
 
 To deliver activities to an iPhone, configure the provider with an APNs key and switch it to `apns` mode. Use `development` for Debug builds and `production` for TestFlight. The [build tracker](BUILD_TRACKER.md) records the current verification status.
 

@@ -1,6 +1,18 @@
 # Activities defined in Home Assistant
 
-The waste, printer and irrigation activities have their own designs in the app. Any other activity is defined in Home Assistant's `configuration.yaml`, and the app draws it from a fixed set of blocks. Adding or changing one needs only a reload in Home Assistant. No app release is needed.
+The waste, printer and irrigation activities have their own designs in the app. Define custom activities in the Home Assistant dashboard or in `configuration.yaml`. The app draws them from a fixed set of blocks, so adding a definition needs no app release.
+
+## Dashboard
+
+Sign in to Home Assistant as an administrator and open **Live Activities** in the sidebar. The integration adds this panel when it loads. [Home Assistant custom panels](https://contributors.home-assistant.io/frontend/custom-ui/panel/)
+
+1. Choose **New activity** and enter a name. The editor suggests an activity ID.
+2. Select an entity and the state that should keep the activity running. Use **Template or fixed value** for a more complex condition.
+3. Choose all compatible phones or select individual registered phones. The dashboard shows phone registration and provider configuration. Provider settings are available through **Integration settings**. Waste mapping is available in the iPhone app.
+4. Enter the title, status, and other content you want on the phone. Select an `@entity` suggestion to use its state directly, or enter a Home Assistant template to format a value or read an attribute. Choose the layout, accent, progress, timer, and detail rows as needed.
+5. Select **Render preview** to inspect the content with current entity values. The preview is an approximation of the iPhone layout and sends no push. New definitions start disabled. Enabling and saving one whose condition already matches can start delivery immediately.
+
+The dashboard saves edits immediately in Home Assistant storage and applies them without a restart. Disable an activity to end its current run, or delete it to remove the definition and end the run. Use **Refresh dashboard** to update delivery status. Existing YAML activities can be viewed and previewed here. Edit those in `configuration.yaml` and use **Reload activities**. Give each activity an ID unique across both sources.
 
 ## Example
 

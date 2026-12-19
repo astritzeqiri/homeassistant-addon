@@ -1,7 +1,7 @@
 """Generic Live Activities defined in Home Assistant instead of in the app.
 
-An activity is defined in ``configuration.yaml`` under ``home_live_activities:
-activities:``. Each field may be an HA template. The runtime renders the
+An activity can be defined in the dashboard or in ``configuration.yaml``
+under ``home_live_activities: activities:``. The runtime renders the
 templates whenever their entities change and calls ``reconcile`` here, which
 decides whether to start, update or end the activity on each target phone.
 
@@ -162,7 +162,10 @@ def _instant(value: Any, zone: ZoneInfo) -> datetime | None:
     if isinstance(value, datetime):
         parsed = value
     elif (number := _number(value)) is not None and number > 1e9:
-        return datetime.fromtimestamp(number, timezone.utc)
+        try:
+            return datetime.fromtimestamp(number, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
     elif isinstance(value, str) and value.strip().lower() not in EMPTY:
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -379,7 +382,7 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
 
 
 async def prune_runs(engine: Engine, definitions: dict[str, Any], runs: dict[str, Any], now: datetime) -> None:
-    """End runs whose definition was removed from configuration.yaml."""
+    """End runs whose definition was removed."""
     for ident in [ident for ident in runs if ident not in definitions]:
         await end_run(engine, ident, runs, now)
 

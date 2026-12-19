@@ -14,13 +14,13 @@ from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
+from . import dashboard
 from .core import contract
 from .core.contract import ContractError
+from .custom_runtime import DEFINITIONS_KEY
 from .proof import EndpointProofs
-from .runtime import Runtime
+from .runtime import DOMAIN, RUNTIME, Runtime
 
-DOMAIN = "home_live_activities"
-RUNTIME = f"{DOMAIN}_runtime"
 YAML = f"{DOMAIN}_yaml"
 # configuration.yaml may define generic activities; everything else is set up in the UI.
 # core.custom validates each activity, so a mistake names the activity and field.
@@ -40,6 +40,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
                     associate_activity, device_status, remove_device, configure_waste, waste_status):
         websocket_api.async_register_command(hass, command)
+    await dashboard.async_setup(hass)
     return True
 
 
@@ -69,11 +70,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config = await async_integration_yaml_config(hass, DOMAIN)
         if config is None:
             raise HomeAssistantError("configuration.yaml could not be loaded")
-        hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
+        activities = ((config.get(DOMAIN) or {}).get("activities") or [])
         assert runtime.custom is not None
-        await runtime.custom.async_load(hass.data[YAML])
-        if runtime.custom.error:
+        if not await runtime.custom.async_load(activities):
             raise HomeAssistantError(runtime.custom.error)
+        hass.data[YAML] = activities
         return runtime.custom.status()
 
     async def list_activities(call: ServiceCall) -> dict[str, Any]:
@@ -88,6 +89,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_register_admin_service(hass, DOMAIN, "reload", reload, probatio.Schema({}), SupportsResponse.OPTIONAL)
     async_register_admin_service(hass, DOMAIN, "list_activities", list_activities, probatio.Schema({}),
                                  SupportsResponse.ONLY)
+    await dashboard.async_register(hass)
     return True
 
 
@@ -95,6 +97,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Stop timers and discard transient proofs. The registry stays on disk."""
     for service in (*contract.EVENTS, *ADMIN_SERVICES):
         hass.services.async_remove(DOMAIN, service)
+    dashboard.async_remove(hass)
     runtime: Runtime | None = hass.data.pop(RUNTIME, None)
     if runtime:
         await runtime.async_stop()
@@ -109,6 +112,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     from .core.storage import STORAGE_KEY, STORAGE_VERSION
 
     await Store(hass, STORAGE_VERSION, STORAGE_KEY, private=True).async_remove()
+    await Store(hass, 1, DEFINITIONS_KEY, private=True).async_remove()
 
 
 async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:

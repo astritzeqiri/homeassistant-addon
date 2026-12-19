@@ -1,4 +1,4 @@
-"""Home Assistant side of the activities defined in configuration.yaml.
+"""Home Assistant runtime for dashboard and YAML activity definitions.
 
 Each definition gets a runner that tracks its templates. When an entity they
 read changes, the runner renders every field and hands the result to
@@ -25,6 +25,7 @@ from homeassistant.helpers.event import (
     async_track_template_result,
 )
 from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
@@ -32,6 +33,7 @@ from .core import custom
 from .core.engine import Engine
 
 LOG = logging.getLogger(__name__)
+DEFINITIONS_KEY = "home_live_activities.dashboard"
 
 
 class Runner:
@@ -46,6 +48,7 @@ class Runner:
         self._rows = [{name: self._template(row[name]) for name in custom.ROW_FIELDS if name in row}
                       for row in definition["rows"]]
         self._lock = asyncio.Lock()
+        self._stopped = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._retry: CALLBACK_TYPE | None = None
 
@@ -67,6 +70,7 @@ class Runner:
 
     @callback
     def stop(self) -> None:
+        self._stopped = True
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -82,30 +86,56 @@ class Runner:
     def schedule(self) -> None:
         self.owner.background(self.refresh(), f"home_live_activities custom {self.definition['id']}")
 
-    def _render(self, value: Any, *, parse: bool = False) -> Any:
+    def _render(self, value: Any, field: str, warnings: list[str], *, parse: bool = False) -> Any:
         if not isinstance(value, Template):
             return value
         try:
             return value.async_render(parse_result=parse)
-        except TemplateError as err:
-            self.warnings.append(f"template_error: {type(err).__name__}")
+        except TemplateError:
+            warnings.append(f"{field}: template could not render")
             return None
+
+    def render(self) -> tuple[bool | None, custom.Rendered]:
+        warnings: list[str] = []
+        values = {name: self._render(value, name, warnings, parse=name == "active")
+                  for name, value in self._fields.items()}
+        rows = [{name: self._render(value, f"row {index} {name}", warnings) for name, value in row.items()}
+                for index, row in enumerate(self._rows, 1)]
+        active = custom.truthy(values.pop("active", None))
+        rendered = custom.build_content(self.definition, values, rows, ZoneInfo(self.hass.config.time_zone))
+        rendered.warnings[:0] = warnings
+        return active, rendered
+
+    def validate_templates(self) -> None:
+        fields = dict(self._fields)
+        for index, row in enumerate(self._rows, 1):
+            fields.update({f"row {index} {name}": value for name, value in row.items()})
+        for field, value in fields.items():
+            if isinstance(value, Template):
+                try:
+                    value.ensure_valid()
+                except TemplateError as err:
+                    raise custom.ContractError("invalid_field", f"{field}: {err}") from err
+
+    async def async_drain(self) -> None:
+        """Wait for a refresh already in flight before replacing this runner."""
+        async with self._lock:
+            pass
 
     async def refresh(self) -> None:
         async with self._lock:
-            self.warnings = []
-            values = {name: self._render(value, parse=name == "active") for name, value in self._fields.items()}
-            rows = [{name: self._render(value) for name, value in row.items()} for row in self._rows]
-            active = custom.truthy(values.pop("active", None))
-            rendered = custom.build_content(self.definition, values, rows, ZoneInfo(self.hass.config.time_zone))
-            self.warnings += rendered.warnings
+            if self._stopped:
+                return
+            active, rendered = self.render()
+            self.warnings = rendered.warnings
             engine = self.owner.engine
             self.status = await custom.reconcile(engine, self.definition, engine.data["custom"]["runs"],
                                                  active=active, content=rendered.content, now=dt_util.utcnow())
             await self.owner.save()
             if self.warnings:
                 LOG.debug("Activity %s rendered with fallbacks: %s", self.definition["id"], self.warnings)
-            self._schedule_retry(self.status.get("retry_at"))
+            if not self._stopped:
+                self._schedule_retry(self.status.get("retry_at"))
 
     @callback
     def _schedule_retry(self, when: str | None) -> None:
@@ -133,55 +163,124 @@ class CustomActivities:
         self.save = save
         self.background = background
         self.definitions: dict[str, dict[str, Any]] = {}
+        self.managed: dict[str, dict[str, Any]] = {}
+        self._yaml: dict[str, dict[str, Any]] = {}
+        self._store = Store(hass, 1, DEFINITIONS_KEY, private=True, atomic_writes=True)
+        self._lock = asyncio.Lock()
         self.error: str | None = None
         self._runners: dict[str, Runner] = {}
         self._started = False
+        self._closed = False
         self._unsub_started: CALLBACK_TYPE | None = None
 
-    async def async_load(self, raw: Any) -> None:
-        """Apply definitions from configuration.yaml.
+    async def async_initialize(self, raw: Any) -> None:
+        self.managed = custom.validate_definitions(await self._store.async_load())
+        await self.async_load(raw, initial=True)
+        self._unsub_started = async_at_started(self.hass, self._at_started)
 
-        An invalid configuration changes nothing: the activities already loaded keep
-        running, and ``error`` says what to fix.
-        """
-        try:
-            definitions = custom.validate_definitions(raw)
-        except custom.ContractError as err:
-            LOG.error("Home Live Activities activities are invalid: %s", err)
-            self.error = str(err)
-            return
-        self.stop_runners()
-        self.definitions, self.error = definitions, None
-        await custom.prune_runs(self.engine, self.definitions, self.engine.data["custom"]["runs"], dt_util.utcnow())
+    async def async_load(self, raw: Any, *, initial: bool = False) -> bool:
+        """Reload YAML definitions while preserving dashboard definitions and active runners."""
+        async with self._lock:
+            if self._closed:
+                return False
+            try:
+                definitions = custom.validate_definitions(raw)
+                duplicates = self.managed.keys() & definitions.keys()
+                if duplicates:
+                    message = f"Activity IDs already used in the dashboard: {', '.join(sorted(duplicates))}"
+                    if not initial:
+                        raise custom.ContractError("invalid_field", message)
+                    for ident in duplicates:
+                        del definitions[ident]
+                    self.error = message
+                else:
+                    self.error = None
+                self._yaml = definitions
+            except custom.ContractError as err:
+                self.error = str(err)
+                LOG.error("Home Live Activities YAML is invalid: %s", err)
+                if not initial:
+                    return False
+            await self._apply_definitions(prune=not (initial and self.error))
+            return self.error is None
+
+    async def async_edit(self, ident: str, expected: dict[str, Any] | None,
+                         raw: dict[str, Any] | None) -> None:
+        """Persist a single edit and reconcile its runner. Reject stale or conflicting edits."""
+        async with self._lock:
+            if self._closed:
+                raise custom.ContractError("not_allowed", "The integration is unloading. Refresh the dashboard.")
+            current = self.managed.get(ident)
+            if ident in self._yaml:
+                raise custom.ContractError("not_allowed", "This activity ID belongs to configuration.yaml")
+            if current is None and raw is None:
+                raise custom.ContractError("not_allowed", "Only dashboard activities can be edited or deleted")
+            if current != expected:
+                raise custom.ContractError("conflict", "This activity changed. Refresh and open it again.")
+            managed = dict(self.managed)
+            if raw is None:
+                del managed[ident]
+            else:
+                definition = custom.validate_definition(raw)
+                if definition["id"] != ident:
+                    raise custom.ContractError("invalid_field", "The activity ID cannot change")
+                Runner(self, definition).validate_templates()
+                managed[ident] = definition
+            definitions = list(managed.values())
+            custom.validate_definitions(definitions)
+            await self._store.async_save(definitions)
+            self.managed = managed
+            await self._apply_definitions(prune=not self.error, removed=ident if raw is None else None)
+
+    def preview(self, raw: dict[str, Any]) -> dict[str, Any]:
+        runner = Runner(self, custom.validate_definition(raw))
+        runner.validate_templates()
+        active, rendered = runner.render()
+        return {"active": active, "content": rendered.content, "warnings": rendered.warnings}
+
+    async def _apply_definitions(self, *, prune: bool, removed: str | None = None) -> None:
+        definitions = {**self._yaml, **self.managed}
+        changed = [ident for ident, runner in self._runners.items() if definitions.get(ident) != runner.definition]
+        for ident in changed:
+            self._runners[ident].stop()
+        for ident in changed:
+            await self._runners.pop(ident).async_drain()
+        self.definitions = definitions
+        if removed is not None:
+            await custom.end_run(self.engine, removed, self.engine.data["custom"]["runs"], dt_util.utcnow())
+        if prune:
+            await custom.prune_runs(self.engine, definitions, self.engine.data["custom"]["runs"], dt_util.utcnow())
         await self.save()
         if self._started:
             self._start_runners()
-        elif self._unsub_started is None:
-            self._unsub_started = async_at_started(self.hass, self._at_started)
 
     async def _at_started(self, _hass: HomeAssistant) -> None:
-        self._unsub_started = None
-        self._started = True
-        self._start_runners()
+        async with self._lock:
+            self._unsub_started = None
+            if self._closed:
+                return
+            self._started = True
+            self._start_runners()
 
     @callback
     def _start_runners(self) -> None:
         for ident, definition in self.definitions.items():
+            if ident in self._runners:
+                continue
             runner = self._runners[ident] = Runner(self, definition)
             runner.start()
 
-    @callback
-    def stop_runners(self) -> None:
-        for runner in self._runners.values():
-            runner.stop()
-        self._runners.clear()
-
-    @callback
-    def async_stop(self) -> None:
-        self.stop_runners()
-        if self._unsub_started:
-            self._unsub_started()
-            self._unsub_started = None
+    async def async_stop(self) -> None:
+        async with self._lock:
+            self._closed = True
+            if self._unsub_started:
+                self._unsub_started()
+                self._unsub_started = None
+            for runner in self._runners.values():
+                runner.stop()
+            for runner in self._runners.values():
+                await runner.async_drain()
+            self._runners.clear()
 
     @callback
     def devices_changed(self) -> None:

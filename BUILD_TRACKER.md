@@ -10,6 +10,8 @@ Phase 3's remote waste slice is implemented and passes its credential-free check
 
 Activities other than waste, printer and irrigation can now be defined in Home Assistant's `configuration.yaml` and are drawn by a generic layout, so they need no app release. The provider also ships as a Home Assistant OS local add-on. Both pass their fixture and container checks; neither has run on the live installation or a device. See [custom activities](docs/custom-activities.md).
 
+The **Live Activities** sidebar panel lets Home Assistant administrators configure custom activities, select phones, and preview the rendered iPhone content. Dashboard definitions are saved in Home Assistant storage and run alongside YAML definitions. See the [dashboard guide](docs/custom-activities.md#dashboard).
+
 Next: the signed sandbox run of Phase 3 on a physical iPhone, which needs a paid team with Push Notifications, an APNs key in the provider's secret store, and an approved HA test instance. Phase 4 interactive actions can proceed with fixtures in parallel.
 
 - [x] Generate an Xcode project and shared scheme for the iPhone and iPad scaffold from `project.yml`.
@@ -49,6 +51,8 @@ Next: the signed sandbox run of Phase 3 on a physical iPhone, which needs a paid
 - [x] Connect waste settings and the schedule to one selected recipient. Combine eligible types, start at 15:00 the day before collection, end at 23:00 in the HA timezone, retain glass/hazardous data, and leave the ordinary reminder intact.
 - [ ] Install the provider add-on on Home Assistant OS, run it in `fixture` mode, and connect the integration over `http://127.0.0.1:8443`. Packaging and a local image run are verified; Supervisor build on the device is not. Requires approval before changing the live installation.
 - [x] Let the integration define new activities without an app release: a generic `custom` type drawn from fixed blocks, activities defined with HA templates in `configuration.yaml`, a reload action, app capabilities reported at registration, and fallbacks for unknown styles, accents and fields. Fixture and disposable-Core verified.
+- [x] Add an admin dashboard to create, edit, preview, enable and delete custom activities, select registered phones, and inspect delivery status.
+- [ ] Check the dashboard on the household Home Assistant installation after an approved integration update.
 - [ ] Check the custom layouts on a signed iPhone: each style on the Lock Screen and Dynamic Island, light and dark mode, large text, an unknown symbol, and a run that ends with `dismissal: default`.
 - [ ] **APNs acceptance.** Send sandbox start, update, and end through the provider with a real key, and record each APNs status. Then repeat in production with a TestFlight build. Requires approval before sending.
 - [ ] **Observed device delivery.** On a signed iPhone, confirm the remote lifecycle with the app closed, disabled permission, missing update token, APNs rejection, feature disable, empty and excluded-only schedules, and duplicate or late delivery. Record what the phone showed separately from APNs results.
@@ -84,6 +88,7 @@ Next: the signed sandbox run of Phase 3 on a physical iPhone, which needs a paid
 
 | Date | Scope | Result |
 | --- | --- | --- |
+| 2026-12-19 | Live Activities dashboard | Network-disabled Home Assistant Core 2026.11.0 verified sidebar and asset registration, admin authorization, rendered previews with zero dispatches, YAML coexistence, stale-edit rejection, persistence across reload, and fixture start and end on enable and delete. The Core onboarding and waste smoke tests passed. All 76 HA unit tests and all 19 container provider tests passed. Headless Chromium exercised the editor with fixture data at 1280 and 390 CSS pixels, including entity binding, preview, save, read-only YAML, and overflow checks. Household Home Assistant verification remains open. |
 | 2026-12-19 | Marketplace package | Home Assistant Core 2026.11.0 validated the Marketplace metadata and installable manifest in a network-disabled container. The relocated integration passed the setup, waste lifecycle, and custom activity smoke tests. Host Python passed all 76 HA tests and 14 provider tests, with 5 provider tests skipped without aiohttp. Installing from the Marketplace UI with a connected GitHub account remains to be verified. |
 | 2026-12-19 | Integration setup from the GitHub guide | The network-disabled Core 2026.11.0 smoke test copied the integration into a fresh configuration directory, opened the user config flow, and created an entry. Updated the guide to require copying and restarting before opening setup and to point readers to System Logs if setup is unavailable. |
 | 2026-12-19 | GitHub installation guide | Verified the manual copy path from a Git archive into a temporary HA configuration directory, the README’s relative links, and the integration manifest’s link to the installation section. |
