@@ -150,7 +150,7 @@ class HomeLiveActivities extends HTMLElement {
       </header>
       <main>
         <header class="heading">
-          <div><h1>Live Activities</h1><p>Design what your iPhone shows and when. Changes reach phones without an app update.</p></div>
+          <div><h1>Live Activities</h1><p>Design what appears on your iPhone, and when.</p></div>
           <div class="actions">
             <button id="refresh" class="icon-button" aria-label="Refresh dashboard" title="Refresh dashboard">${icon("refresh")}</button>
             <button id="new" class="primary" disabled>${icon("plus")} New activity</button>
@@ -158,11 +158,11 @@ class HomeLiveActivities extends HTMLElement {
         </header>
         <div id="notice" role="status">Loading activities…</div>
         <div id="summary" class="summary"></div>
-        <section id="phones" aria-label="Registered phones"></section>
         <div class="workspace">
           <aside id="library" aria-label="Activities"></aside>
           <section id="workspace" aria-label="Activity editor"></section>
         </div>
+        <details id="phones" aria-label="Registered phones"></details>
         <datalist id="entities"></datalist>
         <datalist id="bindings"></datalist>
         <datalist id="colors"></datalist>
@@ -227,6 +227,12 @@ class HomeLiveActivities extends HTMLElement {
     button.disabled = true;
     try {
       this.data = await this.request("read");
+      // Start with useful content. Later refreshes preserve the user's selection or closed editor.
+      if (!this.overviewLoaded) {
+        this.selected = (this.data.activities.find((item) => item.status.state === "active")
+          || this.data.activities[0])?.id || null;
+        this.overviewLoaded = true;
+      }
       this.find("colors").replaceChildren(...this.data.layout.colors.map((color) => {
         const item = document.createElement("option");
         item.value = color;
@@ -235,7 +241,7 @@ class HomeLiveActivities extends HTMLElement {
       this.renderOverview();
       this.renderPhones();
       if (!this.form && !this.find("preset-form")) {
-        this.renderEditor();
+        this.renderEditor(this.data.activities.find((item) => item.id === this.selected));
       } else {
         const selected = this.data.activities.find((item) => item.id === this.selected);
         if (selected && this.find("delivery")) this.find("delivery").outerHTML = this.delivery(selected);
@@ -262,7 +268,8 @@ class HomeLiveActivities extends HTMLElement {
     this.find("summary").innerHTML = `
       <section class="summary-card">
         <div class="summary-icon">${icon("cellphone")}</div>
-        <div><span>Registered phones</span><strong>${devices.length}</strong><small>${ready.length} ready for Live Activities · ${notifyReady} ready for notifications</small></div>
+        <div><span>Phones</span><strong>${devices.length} registered</strong><small>${ready.length} activity ready · ${notifyReady} notification ready</small>
+          <button class="summary-link" id="manage-phones">Manage phones ${icon("arrow-right")}</button></div>
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("cloud-upload-outline")}</div>
@@ -271,14 +278,18 @@ class HomeLiveActivities extends HTMLElement {
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("play-circle-outline")}</div>
-        <div><span>Showing now</span><strong>${running}</strong><small>${activities.length} defined</small></div>
+        <div><span>Activities</span><strong>${running} active</strong><small>${activities.length} configured</small></div>
       </section>`;
     this.find("library").innerHTML = `
       <div class="library-heading"><h2>Activities</h2><span>${activities.length}</span></div>
+      <label class="mobile-picker">Activity<select id="activity-picker">
+        ${option("", "Select an activity", this.selected || "")}
+        ${activities.map((item) => option(item.id, `${item.name} · ${item.enabled ? words(item.status.state) : "Disabled"}`, this.selected)).join("")}
+      </select></label>
       ${yaml_error ? `<p class="error">${esc(yaml_error)}</p>` : ""}
       ${activities.length ? activities.map((item) => `
         <button class="activity" data-open="${esc(item.id)}" aria-pressed="${this.selected === item.id}">
-          <span class="activity-icon">${icon("cellphone-screenshot")}</span>
+          <span class="activity-icon">${icon(item.status.state === "active" ? "play-circle-outline" : "cellphone-screenshot")}</span>
           <span class="activity-label"><strong>${esc(item.name)}</strong>
             <small>${item.source === "yaml" ? "YAML · " : ""}${esc(item.enabled ? words(item.status.state) : "Disabled")}${item.warnings?.length ? " · " + item.warnings.length + " warning" + (item.warnings.length > 1 ? "s" : "") : ""}</small></span>
           ${icon("chevron-right")}
@@ -288,8 +299,8 @@ class HomeLiveActivities extends HTMLElement {
   renderPhones() {
     const devices = this.data.devices;
     this.find("phones").innerHTML = `
-      <div class="library-heading"><h2>Phones</h2><span>${devices.length}</span></div>
-      <p class="muted phones-help">Names are used by <code>send_notification</code>. Leave a name empty to use the one the app reports.</p>
+      <summary class="phones-heading"><span>${icon("cellphone")}<strong>Manage phones</strong><span class="count">${devices.length}</span></span><span class="phones-toggle">${icon("chevron-down")}</span></summary>
+      <div class="phones-body"><p class="muted phones-help">Rename phones or send a test notification. Leave a name empty to use the app’s name.</p>
       ${devices.length ? devices.map((device) => `
         <article class="phone-row">
           <div class="phone-meta">
@@ -304,7 +315,7 @@ class HomeLiveActivities extends HTMLElement {
             ${device.renamed ? `<button class="secondary" data-reset-name="${esc(device.id)}">Use app name</button>` : ""}
             <button class="secondary" data-test-notify="${esc(device.id)}" ${device.notifications === "ready" ? "" : "disabled"}>Send test</button>
           </div>
-        </article>`).join("") : '<p class="muted empty-list">Connect the iPhone app to register a phone.</p>'}`;
+        </article>`).join("") : '<p class="muted empty-list">Connect the iPhone app to register a phone.</p>'}</div>`;
   }
 
   // Presets ------------------------------------------------------------------
@@ -952,6 +963,13 @@ class HomeLiveActivities extends HTMLElement {
     }
     if (this.mutating) return;
     if (id === "refresh") return void this.refresh();
+    if (id === "manage-phones") {
+      const phones = this.find("phones");
+      phones.open = true;
+      phones.querySelector("summary").focus();
+      phones.scrollIntoView({ block: "start" });
+      return;
+    }
     if (dataset.saveName) return void this.renamePhone(dataset.saveName);
     if (dataset.resetName) return void this.renamePhone(dataset.resetName, true);
     if (dataset.testNotify) return void this.testNotification(dataset.testNotify);
@@ -976,6 +994,14 @@ class HomeLiveActivities extends HTMLElement {
 
   onChange(event) {
     const target = event.target;
+    if (target.id === "activity-picker") {
+      const button = Array.from(this.find("library").querySelectorAll("[data-open]"))
+        .find((node) => node.dataset.open === target.value);
+      if (button) this.onClick({ target: button });
+      // Restore the selection if the user keeps an unsaved draft.
+      this.find("activity-picker").value = this.selected || "";
+      return;
+    }
     if (!this.form?.contains(target) || this.readonly) return;
     if (target.id === "trigger-mode") {
       for (const node of this.form.querySelectorAll("[data-mode]")) node.hidden = node.dataset.mode !== target.value;
@@ -1082,6 +1108,7 @@ class HomeLiveActivities extends HTMLElement {
 const styles = `
   :host {
     display: block; container-type: inline-size; min-height: 100%; color: var(--primary-text-color, #222b38);
+    font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif); font-size: 14px; line-height: 1.5;
     background: var(--primary-background-color, #f3f6fa);
     --surface: var(--card-background-color, #fff);
     --muted: var(--secondary-text-color, #526175);
@@ -1099,9 +1126,9 @@ const styles = `
     color: var(--app-header-text-color, inherit); border-bottom: 1px solid var(--line); font-weight: 600;
   }
   :host([narrow]) .toolbar { display: flex; }
-  main { max-width: 1440px; margin: auto; padding: clamp(16px, 3vw, 40px); }
+  main { max-width: 1480px; margin: auto; padding: clamp(16px, 2.5vw, 32px); }
   h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
-  h1 { font-size: clamp(30px, 4vw, 42px); line-height: 1.05; letter-spacing: -.042em; }
+  h1 { font-size: 28px; line-height: 1.25; letter-spacing: -.025em; }
   h2 { font-size: 21px; line-height: 1.25; letter-spacing: -.025em; }
   h3 { font-size: 15px; }
   p, small, .muted { color: var(--muted); }
@@ -1118,7 +1145,7 @@ const styles = `
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
   summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .primary, .secondary, .danger, .icon-button {
-    min-height: 42px; display: inline-flex; align-items: center; justify-content: center;
+    min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
     gap: 7px; padding: 8px 13px; white-space: nowrap; border-radius: 9px; font-weight: 600;
   }
   .primary { color: white; background: #086688; }
@@ -1126,21 +1153,29 @@ const styles = `
   .secondary, .icon-button, .danger { background: var(--surface); border: 1px solid var(--line); }
   .secondary:hover:not(:disabled), .icon-button:hover:not(:disabled), .danger:hover:not(:disabled) { background: var(--tint); }
   .danger { color: var(--error); }
-  .icon-button { min-width: 42px; padding: 5px; }
+  .icon-button { min-width: 44px; padding: 5px; }
   .icon-button.small { min-width: 32px; min-height: 32px; border-radius: 7px; }
   .link { background: none; color: var(--accent); font-weight: 600; padding: 8px 4px; }
   ha-icon { --mdc-icon-size: 19px; flex: none; }
-  .summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 24px 0 20px; }
-  #phones { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 14px 16px 16px; margin: 0 0 20px; }
-  .phones-help { margin: 0 4px 12px; font-size: 13px; }
+  .summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+  #phones { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-top: 20px; scroll-margin-top: 16px; }
+  .phones-heading, .phones-heading > span { display: flex; align-items: center; gap: 8px; }
+  .phones-heading { justify-content: space-between; min-height: 56px; padding: 12px 16px; list-style: none; }
+  .phones-heading::-webkit-details-marker { display: none; }
+  #phones[open] .phones-toggle { transform: rotate(180deg); }
+  .phones-body { padding: 0 16px 8px; border-top: 1px solid var(--line); }
+  .phones-help { margin: 12px 4px; font-size: 13px; }
   .phone-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(140px, .8fr) auto; gap: 12px; align-items: end; padding: 12px 4px; border-top: 1px solid var(--line); }
   .phone-row:first-of-type { border-top: 0; }
   .phone-meta { min-width: 0; }
   .phone-meta strong, .phone-meta small { display: block; overflow-wrap: anywhere; }
   .phone-meta small { margin-top: 3px; }
   .phone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .summary-card, #library, #workspace { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; min-width: 0; }
+  .summary-card, #library, #workspace { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
   .summary-card { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
+  .summary-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+  .summary-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; min-height: 44px; margin-bottom: -8px; background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; font-size: 12px; }
+  .summary-link ha-icon { --mdc-icon-size: 16px; }
   .summary-icon, .activity-icon, .empty-icon {
     display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px;
     background: var(--tint); color: var(--accent);
@@ -1148,16 +1183,21 @@ const styles = `
   .summary-card span, .summary-card a, .summary-card small { display: block; font-size: 12px; }
   .summary-card span { font-weight: 600; color: var(--muted); }
   .summary-card strong { display: block; font-size: 17px; margin: 4px 0; overflow-wrap: anywhere; }
-  .workspace { display: grid; grid-template-columns: minmax(176px, 248px) minmax(0, 1fr); gap: 16px; align-items: start; }
-  #library { padding: 14px; }
+  .workspace { display: grid; grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  #workspace { container: editor / inline-size; }
+  #library { padding: 12px; }
+  .mobile-picker { display: none; }
   .library-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 4px 12px; }
   .library-heading h2 { font-size: 16px; }
   .library-heading span { color: var(--muted); }
   .activity {
     display: flex; text-align: left; width: 100%; align-items: center; gap: 10px; padding: 9px 5px;
-    border-radius: 9px; background: transparent; margin: 3px 0;
+    border-radius: 9px; background: transparent; margin: 4px 0; min-height: 64px; border: 1px solid transparent;
   }
-  .activity:hover, .activity[aria-pressed=true] { background: var(--tint); }
+  .activity:hover { background: var(--tint); }
+  .activity[aria-pressed=true] { background: var(--tint); border-color: var(--accent); }
+  .activity[aria-pressed=true] > ha-icon { color: var(--accent); }
+  button:active:not(:disabled) { filter: brightness(.9); }
   .activity-icon { width: 30px; height: 32px; }
   .activity-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .activity-label small { display: block; margin-top: 3px; }
@@ -1188,7 +1228,7 @@ const styles = `
   label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13px; min-width: 0; }
   input:not([type=checkbox]), select, textarea {
     min-height: 40px; min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--line);
-    border-radius: 7px; color: inherit; background: var(--field); font-size: 14px; font-weight: 400;
+    border-radius: 7px; color: inherit; background: var(--field); font-size: 16px; font-weight: 400;
   }
   textarea { resize: vertical; font-family: var(--code-font-family, ui-monospace, monospace); font-size: 13px; }
   #json { min-height: 220px; }
@@ -1288,20 +1328,33 @@ const styles = `
   .delivery div, .status-text { font-size: 13px; margin-top: 5px; }
   #notice { margin-top: 12px; color: var(--muted); }
   .error, #notice.error { color: var(--error); overflow-wrap: anywhere; }
-  @container (max-width: 1040px) {
+  @container editor (max-width: 760px) {
     .editor-body { grid-template-columns: minmax(0, 1fr); }
     .preview-column { border-left: 0; border-top: 1px solid var(--line); }
     .phone { max-width: 380px; }
   }
   @container (max-width: 720px) {
+    main { display: flex; flex-direction: column; }
+    .heading { order: 0; }
+    #notice { order: 1; }
+    .workspace { order: 2; margin-top: 20px; }
+    .summary { order: 3; margin-bottom: 0; }
+    #phones { order: 4; }
     .workspace { grid-template-columns: 1fr; }
+    .mobile-picker { display: flex; }
+    #library .activity { display: none; }
     .phone-row { grid-template-columns: 1fr; align-items: stretch; }
-    .summary { gap: 6px; }
-    .summary-card { display: block; padding: 10px; }
-    .summary-icon { margin-bottom: 8px; width: 30px; height: 30px; }
-    .summary-card strong { font-size: 14px; }
+    .summary { grid-template-columns: 1fr; gap: 8px; }
+    .summary-card { padding: 12px; align-items: center; }
+    .summary-card > div:last-child { flex: 1; }
+    .summary-card strong { margin: 0; font-size: 16px; }
+    .summary-icon { width: 32px; height: 32px; }
+    .summary-link { margin: 0; }
     .heading { align-items: flex-start; flex-direction: column; }
     .toolbar { padding-inline: 12px; }
+    .icon-button.small, .item > .icon-button { min-width: 44px; min-height: 44px; }
+    .item { padding-right: 52px; }
+    .check { min-height: 44px; }
   }
   @container (max-width: 460px) {
     .grid, .grid.three, .glance { grid-template-columns: 1fr; }
