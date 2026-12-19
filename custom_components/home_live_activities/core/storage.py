@@ -6,7 +6,7 @@ from secrets import token_hex
 from typing import Any
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 4
+STORAGE_MINOR_VERSION = 5
 STORAGE_KEY = "home_live_activities.registry"
 
 
@@ -25,6 +25,7 @@ def new_registry() -> dict[str, Any]:
 def migrate(old_major: int, old_minor: int, data: dict[str, Any]) -> dict[str, Any]:
     """Upgrade stored data. Version 1 is the first published layout.
 
+    Minor 5 adds a phone's administrator name and its notification token.
     Minor 2 adds app capabilities. Minor 3 added waste acknowledgements. Minor 4
     removes the built-in waste reminder: its configuration becomes an activity
     definition (see ``take_legacy_waste``), and activities in the old typed
@@ -61,6 +62,8 @@ def normalize(data: dict[str, Any] | None, now: str | None = None) -> dict[str, 
         run.setdefault("ended", False)
     for device in data["devices"].values():
         device.setdefault("capabilities", {"activity_types": [], "custom_layout": 0})
+        device.setdefault("display_name", None)
+        device.setdefault("notifications", None)
     for record in data["activities"].values():
         if record["activity_type"] != "custom" or "view" not in record["content_state"]:
             # Typed waste content and the first custom layout cannot be drawn any more.

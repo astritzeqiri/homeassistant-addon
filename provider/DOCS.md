@@ -1,7 +1,8 @@
 # Home Live Activities Push
 
 The private APNs provider for the Home Live Activities integration. It holds the APNs
-key so Home Assistant never does, and it listens only on `127.0.0.1`.
+key so Home Assistant never does, and it listens only on `127.0.0.1`. It delivers Live
+Activity pushes and ordinary alert notifications. Version 0.4.0 is required for notifications.
 
 ## Install on Home Assistant OS
 

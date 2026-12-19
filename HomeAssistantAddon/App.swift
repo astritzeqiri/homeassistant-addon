@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct HomeAssistantAddonApp: App {
     private enum Tab: Hashable { case servers, demo }
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var home: HAHub
     @State private var remote: RemoteActivities
@@ -30,6 +31,12 @@ struct HomeAssistantAddonApp: App {
             .task { await remote.run() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await remote.reconcile() } }
+            }
+            .onChange(of: remote.pendingDestination) { _, url in
+                guard let url else { return }
+                tab = .servers
+                openURL(url)
+                remote.clearPendingDestination()
             }
             .onOpenURL { url in
                 if url.scheme == "home-live", url.host == "open" {

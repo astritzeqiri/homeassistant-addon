@@ -16,7 +16,7 @@ import _load  # noqa: E402
 
 core = _load.core()
 apns = _load.provider().apns
-contract = core.contract
+contract, notifications = core.contract, core.notifications
 
 DEVICE = "0123456789abcdef0123456789abcdef"
 TOKEN = "a1b2" * 16
@@ -87,9 +87,22 @@ def envelopes():
     }
 
 
+def notification_request():
+    """A ``send_notification`` action, as a script would call it."""
+    return {"device_id": "Kitchen iPhone", "title": "Washing machine", "subtitle": "Cotton 40°",
+            "message": "Ready to unload", "group": "laundry", "tag": "washer-done", "url": "/lovelace/laundry"}
+
+
+def notification_envelope():
+    note = notifications.parse(notification_request())
+    return notifications.envelope(note, dispatch_id=DISPATCH, environment="development", token=TOKEN,
+                                  sent_at=SENT_AT, installation_id=INSTALLATION)
+
+
 def build():
     files = requests()
-    for name, built in (("custom", envelopes()),):
+    files["requests/notification.json"] = notification_request()
+    for name, built in (("custom", envelopes()), ("notification", {"alert": notification_envelope()})):
         for event, envelope in built.items():
             apns.validate_envelope(envelope, environment="development", now=SENT_AT.timestamp())
             files[f"provider/{name}-{event}.json"] = envelope

@@ -9,7 +9,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 
-from .core import contract, custom, presets, view
+from .core import contract, custom, notifications, presets, view
 from .core.engine import supports
 from .runtime import DOMAIN, RUNTIME, Runtime
 
@@ -21,7 +21,8 @@ async def async_setup(hass: HomeAssistant) -> None:
     await hass.http.async_register_static_paths([
         StaticPathConfig(MODULE, str(Path(__file__).with_name("dashboard.js")), False),
     ])
-    for command in (read_dashboard, edit_activity, preview_activity, list_entities, build_preset):
+    for command in (read_dashboard, edit_activity, preview_activity, list_entities, build_preset, rename_device,
+                    test_notification):
         websocket_api.async_register_command(hass, command)
 
 
@@ -45,8 +46,13 @@ def _runtime(hass: HomeAssistant, connection: websocket_api.ActiveConnection, ms
     return runtime
 
 
-def _snapshot(runtime: Runtime) -> dict[str, Any]:
+async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
     registry = runtime.engine.data
+    owners = {}
+    for device in registry["devices"].values():
+        if device["user_id"] not in owners:
+            user = await hass.auth.async_get_user(device["user_id"])
+            owners[device["user_id"]] = user.name if user else None
     activities = runtime.custom.status()
     return {
         "activities": [
@@ -61,11 +67,19 @@ def _snapshot(runtime: Runtime) -> dict[str, Any]:
         "devices": [
             {
                 "id": ident,
-                "name": device["name"],
+                "name": notifications.display_name(device),
+                "app_name": device["name"],
+                "renamed": bool(device.get("display_name")),
+                "owner": owners.get(device["user_id"]),
+                "os_version": device["os_version"],
+                "registered_at": device["registered_at"],
+                "updated_at": device["updated_at"],
                 "supports_custom": supports(device),
                 "activities_enabled": device["activities_enabled"],
                 "token_ready": bool(device.get("push_to_start")),
                 "environment": device["environment"],
+                "notifications": notifications.blocker(device, runtime.engine.provider_environment) or "ready",
+                "last_notification": device.get("last_notification"),
             }
             for ident, device in registry["devices"].items()
         ],
@@ -90,10 +104,10 @@ def _snapshot(runtime: Runtime) -> dict[str, Any]:
 
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/dashboard/read"})
 @websocket_api.require_admin
-@callback
-def read_dashboard(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+@websocket_api.async_response
+async def read_dashboard(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     if runtime := _runtime(hass, connection, msg):
-        connection.send_result(msg["id"], _snapshot(runtime))
+        connection.send_result(msg["id"], await _snapshot(hass, runtime))
 
 
 @websocket_api.websocket_command({
@@ -111,7 +125,7 @@ async def edit_activity(hass: HomeAssistant, connection: websocket_api.ActiveCon
         except contract.ContractError as err:
             connection.send_error(msg["id"], err.code, str(err))
             return
-        connection.send_result(msg["id"], _snapshot(runtime))
+        connection.send_result(msg["id"], await _snapshot(hass, runtime))
 
 
 @websocket_api.websocket_command({
@@ -153,3 +167,41 @@ def build_preset(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], definition)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/dashboard/rename_device",
+    probatio.Required("device_id"): probatio.All(str, probatio.Length(min=32, max=32)),
+    probatio.Required("name"): probatio.Any(None, probatio.All(str, probatio.Length(max=notifications.NAME_LIMIT))),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def rename_device(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Name a phone. An empty name goes back to the name the app reports."""
+    if runtime := _runtime(hass, connection, msg):
+        try:
+            await runtime.engine.rename_device(msg["device_id"], msg["name"])
+        except contract.ContractError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
+        runtime.custom.devices_changed()
+        connection.send_result(msg["id"], await _snapshot(hass, runtime))
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/dashboard/test_notification",
+    probatio.Required("device_id"): probatio.All(str, probatio.Length(min=32, max=32)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def test_notification(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Send a short notification to one phone, so the administrator can see that it arrives."""
+    if runtime := _runtime(hass, connection, msg):
+        try:
+            result = await runtime.engine.notify(notifications.parse({
+                "device_id": msg["device_id"], "title": "Home Assistant", "message": "Test notification from Live Activities",
+                "tag": "home-live-activities-test"}))
+        except contract.ContractError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
+        connection.send_result(msg["id"], {"result": result["devices"][0], **await _snapshot(hass, runtime)})

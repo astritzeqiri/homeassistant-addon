@@ -15,8 +15,13 @@ struct RemoteActivitiesSection: View {
         Section {
             LabeledContent("Live Activities", value: remote.activitiesEnabled ? "Allowed" : "Off in Settings")
             LabeledContent("Push-to-start token", value: remote.hasPushToStartToken ? "Available" : "Not issued yet")
+            LabeledContent("Notifications", value: remote.notificationsAllowed ? "Allowed" : "Off in Settings")
+            LabeledContent("Notification token", value: remote.hasNotificationToken ? "Available" : "Not issued yet")
             if let summary {
                 LabeledContent("Registered", value: summary.pushToStartRegistered ? "Token synced" : "Waiting for token")
+                if let notifications = summary.notifications {
+                    LabeledContent("Notification delivery", value: LiveActivityWire.deliveryTitle(notifications))
+                }
                 LabeledContent("APNs environment", value: summary.environment.capitalized)
                 if let provider = summary.providerEnvironment, provider != summary.environment {
                     Label("The Home Assistant provider uses \(provider). Pushes for this build are held.", systemImage: "exclamationmark.triangle")
@@ -55,7 +60,7 @@ struct RemoteActivitiesSection: View {
         } header: {
             Text("Remote Live Activities")
         } footer: {
-            Text("Activities are designed in Home Assistant under Live Activities in the sidebar. This iPhone draws whatever they send, so new ones need no app update. APNs acceptance is shown separately from what this iPhone reports.")
+            Text("Activities are designed in Home Assistant under Live Activities in the sidebar. This iPhone draws whatever they send, so new ones need no app update. Ordinary notifications use the same registration. APNs acceptance is shown separately from what this iPhone reports.")
         }
         .task(id: profile.liveActivityDeviceID) {
             if profile.liveActivityDeviceID != nil { try? await remote.refresh(profile.id) }

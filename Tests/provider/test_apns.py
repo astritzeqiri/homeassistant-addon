@@ -27,6 +27,27 @@ class ValidationTests(TestCase):
     def test_accepts_published_envelopes(self):
         for event in ("start", "update", "end"):
             apns.validate_envelope(envelope(event), environment="development", now=NOW)
+        apns.validate_envelope(fixtures.notification_envelope(), environment="development", now=NOW)
+
+    def test_notification_uses_alert_topic_and_payload(self):
+        note = fixtures.notification_envelope()
+        headers = apns.headers(note, bundle_id="com.example.app", provider_token="t")
+        self.assertEqual(headers["apns-push-type"], "alert")
+        self.assertEqual(headers["apns-topic"], "com.example.app")
+        self.assertEqual(headers["apns-collapse-id"], "washer-done")
+        body = apns.payload(note)
+        self.assertEqual(body["aps"]["alert"]["body"], "Ready to unload")
+        self.assertEqual(body["url"], "/lovelace/laundry")
+        self.assertNotIn("content-state", body["aps"])
+
+    def test_rejects_unsafe_notifications(self):
+        note = fixtures.notification_envelope()
+        with self.assertRaises(apns.EnvelopeError) as caught:
+            apns.validate_envelope({**note, "token_kind": "update"}, environment="development", now=NOW)
+        self.assertEqual(caught.exception.code, "invalid_event")
+        with self.assertRaises(apns.EnvelopeError) as caught:
+            apns.validate_envelope({**note, "notification": {"title": "x"}}, environment="development", now=NOW)
+        self.assertEqual(caught.exception.code, "invalid_notification")
 
     def test_rejects_unsafe_envelopes(self):
         cases = {

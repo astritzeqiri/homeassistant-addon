@@ -91,8 +91,11 @@ class FixtureTests(TestCase):
     def test_examples_validate_against_schemas(self):
         mapping = {"requests": "dispatch-request.v2", "provider": "provider-dispatch.v1", "apns": "apns-liveactivity.v1"}
         for name, value in fixtures.build().items():
+            if name == "requests/notification.json":
+                continue  # An action's data, checked by core.notifications.
+            kind = "apns-notification.v1" if name.startswith("apns/notification") else mapping[name.split("/")[0]]
             with self.subTest(name):
-                self.assertEqual(minischema.validate(value, schema(mapping[name.split("/")[0]])), [])
+                self.assertEqual(minischema.validate(value, schema(kind)), [])
 
     def test_apns_bodies_fit_the_limit(self):
         for name, value in fixtures.build().items():

@@ -28,5 +28,21 @@ end:
     issued_at: {selector: {text: {}}}
     content: {selector: {object: {}}}
     dismissal: {example: immediate, selector: {text: {}}}
+send_notification:
+  fields:
+    device_id:
+      required: true
+      example: "Kitchen iPhone"
+      selector: {text: {multiple: true}}
+    message: {required: true, example: "The washing machine is done", selector: {text: {multiline: true}}}
+    title: {example: "Laundry", selector: {text: {}}}
+    subtitle: {selector: {text: {}}}
+    sound: {default: true, selector: {boolean: {}}}
+    interruption_level:
+      default: active
+      selector: {select: {options: [active, passive]}}
+    group: {example: laundry, selector: {text: {}}}
+    tag: {example: washer-done, selector: {text: {}}}
+    url: {example: /lovelace/laundry, selector: {text: {}}}
 reload:
 list_activities:

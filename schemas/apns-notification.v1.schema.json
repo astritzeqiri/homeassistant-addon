@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/home-live-activities/apns-notification.v1.json",
+  "title": "Ordinary APNs alert built by the provider, version 1",
+  "description": "Sent to the app's device token for a provider envelope with event notification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "headers",
+    "body"
+  ],
+  "properties": {
+    "headers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authorization",
+        "apns-push-type",
+        "apns-topic",
+        "apns-priority",
+        "apns-expiration",
+        "apns-id",
+        "content-type"
+      ],
+      "properties": {
+        "authorization": {
+          "type": "string"
+        },
+        "apns-push-type": {
+          "const": "alert"
+        },
+        "apns-topic": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]+$",
+          "description": "The app's bundle ID"
+        },
+        "apns-priority": {
+          "enum": [
+            "5",
+            "10"
+          ]
+        },
+        "apns-expiration": {
+          "type": "string",
+          "pattern": "^\\d+$"
+        },
+        "apns-id": {
+          "type": "string"
+        },
+        "apns-collapse-id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+        },
+        "content-type": {
+          "const": "application/json"
+        }
+      }
+    },
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aps"
+      ],
+      "properties": {
+        "aps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "alert",
+            "interruption-level"
+          ],
+          "properties": {
+            "alert": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "subtitle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "body": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                }
+              }
+            },
+            "sound": {
+              "const": "default"
+            },
+            "thread-id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "interruption-level": {
+              "enum": [
+                "passive",
+                "active"
+              ]
+            }
+          }
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Opened when the notification is tapped: a path on the sending Home Assistant, or an https:// or homeassistant:// link"
+        },
+        "installation": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "The sending installation, so the app can resolve a path"
+        }
+      }
+    }
+  }
+}

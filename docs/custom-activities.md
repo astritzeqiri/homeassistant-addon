@@ -79,6 +79,26 @@ home_live_activities:
 
 After editing, call **Home Live Activities: Reload activities** (`home_live_activities.reload`). **List activities** (`home_live_activities.list_activities`) shows each activity's state, what it sent to each phone, warnings, and the registered phones with their device IDs. Both are admin actions.
 
+## Phones and notifications
+
+The **Live Activities** dashboard lists every registered phone. You can rename a phone there; scripts can then address it by that name. **Send test** delivers a short notification so you can see that the phone receives it.
+
+Call **Home Live Activities: Send notification** (`home_live_activities.send_notification`) from a script or automation:
+
+```yaml
+action: home_live_activities.send_notification
+data:
+  device_id: Kitchen iPhone
+  title: Washing machine
+  message: Ready to unload
+  url: /lovelace/laundry
+  tag: washer-done
+```
+
+`device_id` can be a phone name, a device ID, a list of either, or `all`. Optional fields are `subtitle`, `sound`, `interruption_level` (`active` or `passive`), `group`, `tag` and `url`. A path in `url` opens on the Home Assistant that sent the notification. The phone must allow notifications in iOS and have reported its notification token. The action returns each phone's result. APNs acceptance is not proof that the phone displayed the notification.
+
+The iPhone app asks for notification permission and uploads its device token after registration. Older app builds show **App update needed** until they are updated.
+
 ## Activity fields
 
 | Field | Default | Meaning |

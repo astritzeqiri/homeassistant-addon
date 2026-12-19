@@ -11,7 +11,7 @@ Home Assistant starts, updates and ends Live Activities on registered iPhones, a
 | HA wiring | [`runtime.py`](../custom_components/home_live_activities/runtime.py), [`__init__.py`](../custom_components/home_live_activities/__init__.py) | Timers, the provider client, WebSocket commands, admin actions, options flow, and redacted diagnostics. |
 | Provider | [`provider/`](../provider) | Private HTTPS service with the APNs key. Validates envelopes, signs ES256 provider tokens, sends HTTP/2 requests, and classifies results. |
 | Activities | [`core/custom.py`](../custom_components/home_live_activities/core/custom.py), [`core/presets.py`](../custom_components/home_live_activities/core/presets.py), [`custom_runtime.py`](../custom_components/home_live_activities/custom_runtime.py), [`dashboard.js`](../custom_components/home_live_activities/dashboard.js) | Activities designed in the dashboard or `configuration.yaml`: templates, calendars, buttons and presets. See [custom-activities.md](custom-activities.md). |
-| iPhone | [`RemoteActivities.swift`](../HomeAssistantAddon/LiveActivities/RemoteActivities.swift), [`ActivityPresentation.swift`](../Shared/ActivityPresentation.swift), [`ActivityButtonIntent.swift`](../Shared/ActivityButtonIntent.swift) | Device binding, push-to-start and per-activity token sync, relaunch reconciliation, the block renderer, button presses, and the registration health section on the server screen. |
+| iPhone | [`RemoteActivities.swift`](../HomeAssistantAddon/LiveActivities/RemoteActivities.swift), [`ActivityPresentation.swift`](../Shared/ActivityPresentation.swift), [`ActivityButtonIntent.swift`](../Shared/ActivityButtonIntent.swift) | Device binding, push-to-start, notification and per-activity token sync, relaunch reconciliation, the block renderer, button presses, ordinary notifications, and the registration health section on the server screen. |
 
 ## Identifiers
 
@@ -44,7 +44,7 @@ These steps change a Home Assistant installation and, with `APNS_TRANSPORT=apns`
 4. Build the app on a paid team with Push Notifications enabled for the App ID. Debug builds report `development` to HA and use the APNs sandbox. Release and TestFlight builds report `production`.
 5. On the iPhone, open the server and choose **Register this iPhone**. Then design an activity in the **Live Activities** panel and choose this phone or all phones.
 
-Admins can also call `home_live_activities.start`, `.update`, and `.end` with a version 2 request, as in [`examples/requests`](../examples/requests) and [`dispatch-request.v2.schema.json`](../schemas/dispatch-request.v2.schema.json). The `content` is a view with ISO times. These actions return the dispatch result.
+Admins can also call `home_live_activities.start`, `.update`, and `.end` with a version 2 request, as in [`examples/requests`](../examples/requests) and [`dispatch-request.v2.schema.json`](../schemas/dispatch-request.v2.schema.json). The `content` is a view with ISO times. These actions return the dispatch result. Ordinary notifications use `home_live_activities.send_notification`; see [phones and notifications](custom-activities.md#phones-and-notifications).
 
 To roll back, disable the activities or remove the phone (which ends its activities and deletes its tokens), then remove the integration. Removing it deletes the stored registry.
 
@@ -52,7 +52,7 @@ To roll back, disable the activities or remove the phone (which ends its activit
 
 | Existing concept | New implementation |
 | --- | --- |
-| `notify.mobile_app_<device>` | Registered `device_id` |
+| `notify.mobile_app_<device>` | Registered `device_id`, or `home_live_activities.send_notification` for ordinary alerts |
 | Stable `tag` | Scoped `activity_key` |
 | `live_update: true` | `home_live_activities.start` or `.update` |
 | `clear_notification` | `home_live_activities.end` with `dismissal` |

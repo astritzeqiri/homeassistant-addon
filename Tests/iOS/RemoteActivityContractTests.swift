@@ -109,6 +109,21 @@ struct RemoteActivityContractTests {
         #expect(LiveActivityWire.hex(Data([0x00, 0xAB, 0x1F])) == "00ab1f")
     }
 
+    @Test func ordinaryNotificationExampleCarriesAlertAndTapTarget() throws {
+        let data = try Data(contentsOf: Self.examples.appendingPathComponent("notification-alert.json"))
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let headers = try #require(root["headers"] as? [String: Any])
+        let body = try #require(root["body"] as? [String: Any])
+        let aps = try #require(body["aps"] as? [String: Any])
+        let alert = try #require(aps["alert"] as? [String: Any])
+        #expect(headers["apns-push-type"] as? String == "alert")
+        #expect(headers["apns-topic"] as? String == "com.example.homeassistantaddon")
+        #expect(alert["title"] as? String == "Washing machine")
+        #expect(alert["body"] as? String == "Ready to unload")
+        #expect(body["url"] as? String == "/lovelace/laundry")
+        #expect(body["installation"] as? String == String(repeating: "a", count: 32))
+    }
+
     @Test func localCleanupNeedsAnAuthoritativeAnswer() {
         #expect(LiveActivityWire.localAction([]) == .keep, "offline keeps the activity")
         #expect(LiveActivityWire.localAction(["unknown", "active"]) == .keep, "another installation owns it")
@@ -119,13 +134,14 @@ struct RemoteActivityContractTests {
     @Test func registrationSummaryReadsHomeAssistantStatus() throws {
         let json = try JSONDecoder().decode(HAJSON.self, from: Data("""
             {"environment":"development","provider_environment":"development","push_to_start_token":"registered",
-             "activities_enabled":true,
+             "activities_enabled":true,"notifications":"ready",
              "custom":[{"id":"washer","name":"Washer","enabled":true,"state":"active","delivery":"accepted_by_provider"}],
              "activities":[{"activity_key":"custom:washer:20261220T140000Z","phase":"active","delivery":"accepted_by_provider",
              "update_token":"missing","observed_on_device":null}]}
             """.utf8))
         let summary = try #require(RemoteDeviceSummary(json))
         #expect(summary.pushToStartRegistered)
+        #expect(summary.notifications == "ready")
         #expect(summary.custom.map(\.name) == ["Washer"])
         #expect(summary.latest?.observed == false)
         #expect(LiveActivityWire.deliveryTitle("accepted_by_provider").contains("Not proof of display"))

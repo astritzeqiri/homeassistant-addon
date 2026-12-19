@@ -45,7 +45,7 @@ Without Supervisor (Home Assistant Container or Core), run the provider as a sta
 
 1. Build the **HomeAssistantAddon** scheme in Xcode for an iPhone on **iOS 17.4 or later**. Connecting the app requires a reachable HTTPS Home Assistant URL. [Signing and onboarding](docs/home-assistant-onboarding.md#configure-a-signed-iphone-build)
 2. In the app, open **Servers → Add server**, sign in, then select **Register this iPhone** from the server details.
-3. Open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity** and a starting point such as an entity state, waste collection, 3D print or watering. Lay out the blocks and buttons, choose the phones, and render a preview before enabling it. [Dashboard and YAML examples](docs/custom-activities.md)
+3. Open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity** and a starting point such as an entity state, waste collection, 3D print or watering. Lay out the blocks and buttons, choose the phones, and render a preview before enabling it. The same panel lists registered phones so you can rename them. Scripts can send ordinary notifications with `home_live_activities.send_notification`. [Dashboard and YAML examples](docs/custom-activities.md)
 
 To deliver activities to an iPhone, open **Configure → Add or replace the APNs key** and paste the `.p8` key with its Team ID and Key ID once. The integration hands the key to the provider and does not keep it, then switches the provider to Apple delivery. Use `development` for Debug builds and `production` for TestFlight. The [build tracker](BUILD_TRACKER.md) records the current verification status.
 

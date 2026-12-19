@@ -2,99 +2,218 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/home-live-activities/provider-dispatch.v1.json",
   "title": "HA-to-provider dispatch envelope, version 1",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "dispatch_id",
-    "environment",
-    "token_kind",
-    "token",
-    "event",
-    "timestamp",
-    "expires_at",
-    "priority",
-    "content_state"
+  "description": "A Live Activity event (start, update, end) or an ordinary notification to the app's device token.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/activity"
+    },
+    {
+      "$ref": "#/$defs/notification"
+    }
   ],
-  "properties": {
-    "schema_version": {
-      "const": 1
-    },
-    "dispatch_id": {
-      "type": "string",
-      "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
-    },
-    "environment": {
-      "enum": [
-        "development",
-        "production"
-      ]
-    },
-    "token_kind": {
-      "enum": [
-        "push_to_start",
-        "update"
-      ]
-    },
-    "token": {
-      "type": "string",
-      "pattern": "^([0-9a-f]{2}){8,200}$"
-    },
-    "event": {
-      "enum": [
-        "start",
-        "update",
-        "end"
-      ]
-    },
-    "timestamp": {
-      "type": "integer",
-      "description": "Unix seconds"
-    },
-    "expires_at": {
-      "type": "integer"
-    },
-    "priority": {
-      "enum": [
-        5,
-        10
-      ]
-    },
-    "content_state": {
-      "$ref": "activity-view.v2.schema.json#/$defs/content_state"
-    },
-    "attributes_type": {
-      "const": "HomeActivity"
-    },
-    "attributes": {
-      "$ref": "activity-view.v2.schema.json#/$defs/attributes"
-    },
-    "alert": {
+  "$defs": {
+    "activity": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "title",
-        "body"
+        "schema_version",
+        "dispatch_id",
+        "environment",
+        "token_kind",
+        "token",
+        "event",
+        "timestamp",
+        "expires_at",
+        "priority",
+        "content_state"
       ],
       "properties": {
-        "title": {
-          "type": "string",
-          "maxLength": 120
+        "schema_version": {
+          "const": 1
         },
-        "body": {
+        "dispatch_id": {
           "type": "string",
-          "maxLength": 120
+          "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "production"
+          ]
+        },
+        "token_kind": {
+          "enum": [
+            "push_to_start",
+            "update"
+          ]
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2}){8,200}$"
+        },
+        "event": {
+          "enum": [
+            "start",
+            "update",
+            "end"
+          ]
+        },
+        "timestamp": {
+          "type": "integer",
+          "description": "Unix seconds"
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "priority": {
+          "enum": [
+            5,
+            10
+          ]
+        },
+        "content_state": {
+          "$ref": "activity-view.v2.schema.json#/$defs/content_state"
+        },
+        "attributes_type": {
+          "const": "HomeActivity"
+        },
+        "attributes": {
+          "$ref": "activity-view.v2.schema.json#/$defs/attributes"
+        },
+        "alert": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "title",
+            "body"
+          ],
+          "properties": {
+            "title": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 120
+            }
+          }
+        },
+        "input_push_token": {
+          "const": true
+        },
+        "stale_date": {
+          "type": "integer"
+        },
+        "dismissal_date": {
+          "type": "integer"
         }
       }
     },
-    "input_push_token": {
-      "const": true
-    },
-    "stale_date": {
-      "type": "integer"
-    },
-    "dismissal_date": {
-      "type": "integer"
+    "notification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "dispatch_id",
+        "environment",
+        "token_kind",
+        "token",
+        "event",
+        "timestamp",
+        "expires_at",
+        "priority",
+        "notification"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "dispatch_id": {
+          "type": "string",
+          "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "production"
+          ]
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2}){8,200}$"
+        },
+        "timestamp": {
+          "type": "integer",
+          "description": "Unix seconds"
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "priority": {
+          "enum": [
+            5,
+            10
+          ]
+        },
+        "token_kind": {
+          "const": "device"
+        },
+        "event": {
+          "const": "notification"
+        },
+        "collapse_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+        },
+        "notification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "body"
+          ],
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "subtitle": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "body": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "thread_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "installation": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            },
+            "sound": {
+              "type": "boolean"
+            },
+            "interruption_level": {
+              "enum": [
+                "passive",
+                "active"
+              ]
+            }
+          }
+        }
+      }
     }
   }
 }

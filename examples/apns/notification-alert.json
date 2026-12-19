@@ -1,0 +1,26 @@
+{
+  "body": {
+    "aps": {
+      "alert": {
+        "body": "Ready to unload",
+        "subtitle": "Cotton 40°",
+        "title": "Washing machine"
+      },
+      "interruption-level": "active",
+      "sound": "default",
+      "thread-id": "laundry"
+    },
+    "installation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "url": "/lovelace/laundry"
+  },
+  "headers": {
+    "apns-collapse-id": "washer-done",
+    "apns-expiration": "1797861600",
+    "apns-id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+    "apns-priority": "10",
+    "apns-push-type": "alert",
+    "apns-topic": "com.example.homeassistantaddon",
+    "authorization": "bearer <provider-jwt>",
+    "content-type": "application/json"
+  }
+}

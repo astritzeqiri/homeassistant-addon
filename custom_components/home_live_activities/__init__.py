@@ -16,7 +16,7 @@ from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
 from . import dashboard, provider_manager
-from .core import contract
+from .core import contract, notifications
 from .core.contract import ContractError
 from .custom_runtime import DEFINITIONS_KEY
 from .proof import EndpointProofs
@@ -30,7 +30,7 @@ CONFIG_SCHEMA = probatio.Schema(
         {probatio.Optional("activities", default=[]): probatio.Any(None, [dict])}))},
     extra=probatio.ALLOW_EXTRA,
 )
-ADMIN_SERVICES = ("reload", "list_activities")
+ADMIN_SERVICES = ("reload", "list_activities", "send_notification")
 TOKEN = probatio.All(str, probatio.Length(min=16, max=400))
 DEVICE = probatio.All(str, probatio.Length(min=32, max=32))
 
@@ -39,7 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register authenticated WebSocket commands and keep the YAML activities."""
     hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
-                    associate_activity, device_status, remove_device, press_button):
+                    notification_token, associate_activity, device_status, remove_device, press_button):
         websocket_api.async_register_command(hass, command)
     await dashboard.async_setup(hass)
     return True
@@ -87,10 +87,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         devices = []
         for device_id, device in runtime.engine.data["devices"].items():
             user = await hass.auth.async_get_user(device["user_id"])
-            devices.append({"device_id": device_id, "name": device.get("name"), "user": user.name if user else None,
+            devices.append({"device_id": device_id, "name": notifications.display_name(device),
+                            "user": user.name if user else None,
                             "activity_types": device["capabilities"]["activity_types"]})
         return {**runtime.custom.status(), "devices": devices}
 
+    async def send_notification(call: ServiceCall) -> dict[str, Any]:
+        assert runtime.engine is not None
+        try:
+            result = await runtime.engine.notify(notifications.parse(dict(call.data)))
+        except ContractError as err:
+            raise HomeAssistantError(f"{err.code}: {err}") from err
+        if not result["sent"]:
+            reasons = ", ".join(f"{item['name']}: {item['status'].replace('_', ' ')}" for item in result["devices"])
+            raise HomeAssistantError(f"The notification was not sent ({reasons or 'no phones'})")
+        return result
+
+    async_register_admin_service(hass, DOMAIN, "send_notification", send_notification,
+                                 probatio.Schema({}, extra=probatio.ALLOW_EXTRA), SupportsResponse.OPTIONAL)
     async_register_admin_service(hass, DOMAIN, "reload", reload, probatio.Schema({}), SupportsResponse.OPTIONAL)
     async_register_admin_service(hass, DOMAIN, "list_activities", list_activities, probatio.Schema({}),
                                  SupportsResponse.ONLY)
@@ -225,6 +239,28 @@ async def push_to_start_token(hass: HomeAssistant, connection: websocket_api.Act
         return
     try:
         result = await runtime.engine.set_push_to_start_token(connection.user.id, msg["device_id"], msg["token"])
+    except ContractError as err:
+        _error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/device/notifications",
+        probatio.Required("device_id"): DEVICE,
+        probatio.Required("allowed"): bool,
+        probatio.Optional("token"): probatio.Any(None, TOKEN),
+    }
+)
+@websocket_api.async_response
+async def notification_token(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Store whether an owned phone allows notifications, and its APNs device token."""
+    if not (runtime := _runtime(hass, connection, msg)):
+        return
+    try:
+        result = await runtime.engine.set_notifications(connection.user.id, msg["device_id"], msg["allowed"],
+                                                        msg.get("token"))
     except ContractError as err:
         _error(connection, msg, err)
         return

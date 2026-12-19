@@ -147,6 +147,48 @@
     "list_activities": {
       "name": "List activities",
       "description": "Show the defined activities, their current state and the registered phones."
+    },
+    "send_notification": {
+      "name": "Send notification",
+      "description": "Send an ordinary notification to phones registered with the Home Live Activities app.",
+      "fields": {
+        "device_id": {
+          "name": "Phones",
+          "description": "Phone names as shown under Live Activities → Phones, device IDs, or all."
+        },
+        "message": {
+          "name": "Message",
+          "description": "The notification text."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Bold first line."
+        },
+        "subtitle": {
+          "name": "Subtitle",
+          "description": "Line under the title."
+        },
+        "sound": {
+          "name": "Sound",
+          "description": "Play the default notification sound."
+        },
+        "interruption_level": {
+          "name": "Interruption level",
+          "description": "Passive notifications arrive quietly without lighting the screen."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Notifications with the same group are stacked together."
+        },
+        "tag": {
+          "name": "Tag",
+          "description": "A newer notification with the same tag replaces the older one."
+        },
+        "url": {
+          "name": "Open on tap",
+          "description": "A Home Assistant path such as /lovelace/home, or an https:// link."
+        }
+      }
     }
   },
   "selector": {

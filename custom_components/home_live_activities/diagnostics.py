@@ -8,7 +8,7 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-REDACT = {"token", "user_id", "provider_token", "provider_url", "name", "activitykit_id", "alert", "content",
+REDACT = {"token", "user_id", "provider_token", "provider_url", "name", "display_name", "activitykit_id", "alert", "content",
           "content_state", "attributes", "request_ids"}
 
 

@@ -1,7 +1,9 @@
-"""Envelope validation, ActivityKit APNs wire format, and APNs response classification.
+"""Envelope validation, APNs wire format, and APNs response classification.
 
 The HA integration sends a v1 dispatch envelope (``schemas/provider-dispatch.v1.schema.json``).
-This module turns it into the APNs request (``schemas/apns-liveactivity.v1.schema.json``).
+This module turns it into the APNs request: an ActivityKit push
+(``schemas/apns-liveactivity.v1.schema.json``) or, for the ``notification`` event, an
+ordinary alert to the app's device token (``schemas/apns-notification.v1.schema.json``).
 It never logs tokens, payload content, or authorization headers.
 """
 
@@ -18,9 +20,13 @@ MAX_APNS_PAYLOAD_BYTES = 4096
 HOSTS = {"development": "https://api.sandbox.push.apple.com", "production": "https://api.push.apple.com"}
 TOKEN_PATTERN = re.compile(r"^(?:[0-9a-f]{2}){8,200}$")
 UUID_PATTERN = re.compile(r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$")
-REQUIRED = {"schema_version", "dispatch_id", "environment", "token_kind", "token", "event", "timestamp",
-            "expires_at", "priority", "content_state"}
+COMMON = {"schema_version", "dispatch_id", "environment", "token_kind", "token", "event", "timestamp",
+          "expires_at", "priority"}
+REQUIRED = COMMON | {"content_state"}
 OPTIONAL = {"attributes_type", "attributes", "alert", "input_push_token", "stale_date", "dismissal_date"}
+NOTIFICATION_FIELDS = {"title": 120, "subtitle": 120, "body": 1024, "thread_id": 64, "url": 200, "installation": 32}
+INTERRUPTION_LEVELS = ("passive", "active")
+COLLAPSE_ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 TOKEN_REASONS = {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"}
 
 
@@ -51,7 +57,10 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
     if not isinstance(envelope, dict):
         raise EnvelopeError("invalid_envelope")
     keys = set(envelope)
-    if REQUIRED - keys or keys - REQUIRED - OPTIONAL:
+    if envelope.get("event") == "notification":
+        if COMMON - keys or keys - COMMON - {"notification", "collapse_id"} or "notification" not in keys:
+            raise EnvelopeError("invalid_envelope")
+    elif REQUIRED - keys or keys - REQUIRED - OPTIONAL:
         raise EnvelopeError("invalid_envelope")
     if envelope["schema_version"] != ENVELOPE_VERSION:
         raise EnvelopeError("unsupported_version")
@@ -62,7 +71,8 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
     if not isinstance(envelope["token"], str) or not TOKEN_PATTERN.match(envelope["token"]):
         raise EnvelopeError("invalid_token")
     event, kind = envelope["event"], envelope["token_kind"]
-    if (event, kind) not in {("start", "push_to_start"), ("update", "update"), ("end", "update")}:
+    if (event, kind) not in {("start", "push_to_start"), ("update", "update"), ("end", "update"),
+                             ("notification", "device")}:
         raise EnvelopeError("invalid_event")
     for name in ("timestamp", "expires_at"):
         if not _int(envelope[name]) or envelope[name] <= 0:
@@ -74,6 +84,11 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
         raise EnvelopeError("clock_skew")
     if envelope["priority"] not in (5, 10):
         raise EnvelopeError("invalid_priority")
+    if event == "notification":
+        _validate_notification(envelope)
+        if len(encode(payload(envelope))) > MAX_APNS_PAYLOAD_BYTES:
+            raise EnvelopeError("payload_too_large")
+        return envelope
     if not isinstance(envelope["content_state"], dict):
         raise EnvelopeError("invalid_content_state")
     for name in ("stale_date", "dismissal_date"):
@@ -97,9 +112,41 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
     return envelope
 
 
+def _validate_notification(envelope: dict[str, Any]) -> None:
+    note = envelope["notification"]
+    if not isinstance(note, dict) or not set(note) <= {*NOTIFICATION_FIELDS, "sound", "interruption_level"}:
+        raise EnvelopeError("invalid_notification")
+    for name, limit in NOTIFICATION_FIELDS.items():
+        if name in note and not (isinstance(note[name], str) and 0 < len(note[name]) <= limit):
+            raise EnvelopeError("invalid_notification")
+    if "body" not in note:
+        raise EnvelopeError("invalid_notification")
+    if "sound" in note and not isinstance(note["sound"], bool):
+        raise EnvelopeError("invalid_notification")
+    if note.get("interruption_level", "active") not in INTERRUPTION_LEVELS:
+        raise EnvelopeError("invalid_notification")
+    collapse = envelope.get("collapse_id")
+    if collapse is not None and not (isinstance(collapse, str) and COLLAPSE_ID.match(collapse)):
+        raise EnvelopeError("invalid_collapse_id")
+
+
 def payload(envelope: dict[str, Any]) -> dict[str, Any]:
-    """ActivityKit push body. Keys use Apple's hyphenated names inside ``aps``."""
-    aps: dict[str, Any] = {
+    """APNs push body. Keys use Apple's hyphenated names inside ``aps``."""
+    if envelope["event"] == "notification":
+        note = envelope["notification"]
+        alert = {key: note[key] for key in ("title", "subtitle", "body") if key in note}
+        aps: dict[str, Any] = {"alert": alert, "interruption-level": note.get("interruption_level", "active")}
+        if note.get("sound", True):
+            aps["sound"] = "default"
+        if "thread_id" in note:
+            aps["thread-id"] = note["thread_id"]
+        body: dict[str, Any] = {"aps": aps}
+        # Read by the app when the notification is opened; see RemoteActivities.destination.
+        for key in ("url", "installation"):
+            if key in note:
+                body[key] = note[key]
+        return body
+    aps = {
         "timestamp": envelope["timestamp"],
         "event": envelope["event"],
         "content-state": envelope["content_state"],
@@ -122,6 +169,19 @@ def encode(body: dict[str, Any]) -> bytes:
 
 
 def headers(envelope: dict[str, Any], *, bundle_id: str, provider_token: str) -> dict[str, str]:
+    if envelope["event"] == "notification":
+        result = {
+            "authorization": f"bearer {provider_token}",
+            "apns-push-type": "alert",
+            "apns-topic": bundle_id,
+            "apns-priority": str(envelope["priority"]),
+            "apns-expiration": str(envelope["expires_at"]),
+            "apns-id": envelope["dispatch_id"],
+            "content-type": "application/json",
+        }
+        if envelope.get("collapse_id"):
+            result["apns-collapse-id"] = envelope["collapse_id"]
+        return result
     return {
         "authorization": f"bearer {provider_token}",
         "apns-push-type": "liveactivity",

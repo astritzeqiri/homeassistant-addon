@@ -24,7 +24,7 @@ from secrets import token_hex
 from typing import Any
 from uuid import uuid4
 
-from . import contract, view
+from . import contract, notifications, view
 from .contract import ContractError, DispatchRequest
 
 MAX_DEVICES_PER_USER = 8
@@ -138,7 +138,7 @@ class Engine:
                 device_id = token_hex(16)
                 device = devices[device_id] = {
                     "user_id": user_id, "registered_at": now, "push_to_start": None,
-                    "push_to_start_generation": 0,
+                    "push_to_start_generation": 0, "display_name": None, "notifications": None,
                 }
             device.update(
                 name=name[:64], app_id=app_id[:155], environment=environment, os_version=os_version[:16],
@@ -238,7 +238,70 @@ class Engine:
             "push_to_start_generation": (device["push_to_start"] or {}).get("generation"),
             "capabilities": device.get("capabilities", LEGACY_CAPABILITIES),
             "activities": activities,
+            "name": notifications.display_name(device),
+            "notifications": notifications.blocker(device, self.provider_environment) or "ready",
         }
+
+    # Phones and ordinary notifications ----------------------------------------
+
+    async def set_notifications(self, user_id: str, device_id: str, allowed: bool, token: str | None) -> dict[str, Any]:
+        """Store whether this phone allows notifications and its current APNs device token."""
+        token = self._token(token) if token is not None else None
+        async with self._lock:
+            device = self._device(user_id, device_id)
+            current = device.get("notifications") or {}
+            if current.get("allowed") != allowed or current.get("token") != token:
+                device["notifications"] = {"allowed": bool(allowed), "token": token,
+                                           "updated_at": contract.iso(self._clock())}
+                await self._persist()
+            return {"notifications": notifications.blocker(device, self.provider_environment) or "ready"}
+
+    async def rename_device(self, device_id: str, name: str | None) -> dict[str, Any]:
+        """Give a phone an administrator's name, or ``None`` to use the name the app reports.
+
+        The app's own name is kept separately, so a later registration does not undo a rename.
+        """
+        name = name.strip() if isinstance(name, str) else None
+        if name is not None and len(name) > notifications.NAME_LIMIT:
+            raise ContractError("invalid_field", f"a phone name is at most {notifications.NAME_LIMIT} characters")
+        async with self._lock:
+            device = self._device(None, device_id)
+            if name and any(notifications.display_name(other).casefold() == name.casefold()
+                            for ident, other in self.data["devices"].items() if ident != device_id):
+                raise ContractError("invalid_field", "another phone already has this name")
+            device["display_name"] = name or None
+            await self._persist()
+            return {"device_id": device_id, "name": notifications.display_name(device)}
+
+    async def notify(self, note: notifications.Notification) -> dict[str, Any]:
+        """Send one ordinary notification to each selected phone. Nothing is queued or retried later."""
+        async with self._lock:
+            ids = notifications.resolve(self.data["devices"], note.targets)
+            results = []
+            for device_id in ids:
+                device = self.data["devices"][device_id]
+                entry = {"device_id": device_id, "name": notifications.display_name(device)}
+                reason = notifications.blocker(device, self.provider_environment if self.provider else None)
+                if reason:
+                    results.append({**entry, "status": reason})
+                    continue
+                token = device["notifications"]["token"]
+                envelope = notifications.envelope(
+                    note, dispatch_id=self._new_id(), environment=device["environment"], token=token,
+                    sent_at=self._clock(), installation_id=self.installation_id)
+                result = await self._call(envelope)
+                if result.outcome == "retry":
+                    # The provider refused before sending, so the same dispatch ID is safe to try once more.
+                    await asyncio.sleep(min(result.retry_after or 1, 2))
+                    result = await self._call(envelope)
+                status = {"accepted": "accepted_by_provider", "token_invalid": "notification_token_rejected",
+                          "ambiguous": "uncertain", "rejected": "apns_rejected"}.get(result.outcome, "delivery_failed")
+                if result.outcome == "token_invalid" and device["notifications"].get("token") == token:
+                    device["notifications"]["token"] = None
+                device["last_notification"] = {"at": contract.iso(self._clock()), "status": status}
+                results.append({**entry, "status": status, **({"reason": result.reason} if result.reason and status != "accepted_by_provider" else {})})
+            await self._persist()
+        return {"sent": sum(item["status"] == "accepted_by_provider" for item in results), "devices": results}
 
     # Dispatch ---------------------------------------------------------------
 

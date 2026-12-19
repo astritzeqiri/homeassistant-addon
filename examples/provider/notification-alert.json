@@ -1,0 +1,22 @@
+{
+  "collapse_id": "washer-done",
+  "dispatch_id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+  "environment": "development",
+  "event": "notification",
+  "expires_at": 1797861600,
+  "notification": {
+    "body": "Ready to unload",
+    "installation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "interruption_level": "active",
+    "sound": true,
+    "subtitle": "Cotton 40°",
+    "thread_id": "laundry",
+    "title": "Washing machine",
+    "url": "/lovelace/laundry"
+  },
+  "priority": 10,
+  "schema_version": 1,
+  "timestamp": 1797775200,
+  "token": "a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2",
+  "token_kind": "device"
+}

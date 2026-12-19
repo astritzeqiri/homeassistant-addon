@@ -20,6 +20,7 @@
 		4589920D1F64E55452925281 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E67FC7BC380B88525EC593 /* RootView.swift */; };
 		6100F8843E60F1B243BC1E1A /* ActivityButtonIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 034FBBC7D1640E1884C5D847 /* ActivityButtonIntent.swift */; };
 		729E4E8C4C13566AE76E2135 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DE593B14E0E7F7C907C96525 /* Assets.xcassets */; };
+		7A65C8436B60C942B4CA13A3 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24FF1AFB1907D0C0DFF1757 /* AppDelegate.swift */; };
 		7BB60A228FA2D6D00E979FDE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B8E55BD0CC8011E05523CC51 /* PrivacyInfo.xcprivacy */; };
 		7CA49B4084679181946E23B0 /* DemoSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A0312EBCA6A880C0E5D387 /* DemoSample.swift */; };
 		7D8E9125CF279F4A398F2D1F /* HAHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21E40CCE62688850761B1BC /* HAHub.swift */; };
@@ -86,6 +87,7 @@
 		7929BFF5792769491BCB4706 /* RemoteActivityContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActivityContractTests.swift; sourceTree = "<group>"; };
 		8B375576855C61645A8D5407 /* HomeActivitiesWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeActivitiesWidget.swift; sourceTree = "<group>"; };
 		94B339A0381AFE0AF0B25B85 /* HomeAssistantAddonWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = HomeAssistantAddonWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A24FF1AFB1907D0C0DFF1757 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		B4533261096B6B40EA61E6EB /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		B8E55BD0CC8011E05523CC51 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BAC897522EA49A17FBEC2E0E /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -130,6 +132,7 @@
 			isa = PBXGroup;
 			children = (
 				B4533261096B6B40EA61E6EB /* App.swift */,
+				A24FF1AFB1907D0C0DFF1757 /* AppDelegate.swift */,
 				DE593B14E0E7F7C907C96525 /* Assets.xcassets */,
 				0CEF955179811F25657875D6 /* DemoActivities.swift */,
 				C4A0312EBCA6A880C0E5D387 /* DemoSample.swift */,
@@ -359,6 +362,7 @@
 				094656ABD3421454029234E9 /* ActivityButtonIntent.swift in Sources */,
 				CA8CFA5D5DD717EE626BBE2F /* ActivityPresentation.swift in Sources */,
 				BF2EFECEF715E8C507BD0BB6 /* App.swift in Sources */,
+				7A65C8436B60C942B4CA13A3 /* AppDelegate.swift in Sources */,
 				D09F5D12CFC8F541305FB738 /* DemoActivities.swift in Sources */,
 				7CA49B4084679181946E23B0 /* DemoSample.swift in Sources */,
 				B2ED8546ED3C3A04F656EFD4 /* HABrowserLogin.swift in Sources */,
@@ -430,7 +434,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -612,7 +616,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

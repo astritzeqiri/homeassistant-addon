@@ -1,0 +1,9 @@
+{
+  "device_id": "Kitchen iPhone",
+  "group": "laundry",
+  "message": "Ready to unload",
+  "subtitle": "Cotton 40°",
+  "tag": "washer-done",
+  "title": "Washing machine",
+  "url": "/lovelace/laundry"
+}

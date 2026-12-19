@@ -2,6 +2,7 @@ import ActivityKit
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 /// Pure pieces of the phone side of the dispatch contract, kept separate for tests.
 enum LiveActivityWire {
@@ -50,6 +51,12 @@ enum LiveActivityWire {
         case "expired_without_update_token": "Expired before an update token arrived"
         case "start_window_closed": "Window closed before it could start"
         case "not_supported_by_app": "Update the app to show this activity"
+        case "ready": "Ready"
+        case "app_update_needed": "Update the app to receive notifications"
+        case "notifications_off": "Notifications are off on this iPhone"
+        case "awaiting_notification_token": "Waiting for this iPhone’s notification token"
+        case "notification_token_rejected": "APNs rejected this iPhone’s notification token"
+        case "uncertain": "Delivery outcome unknown"
         case "update_held": "Update held to limit pushes"
         case "run_over": "Reached its time limit"
         case "idle": "Not running"
@@ -76,6 +83,7 @@ struct RemoteDeviceSummary: Equatable, Sendable {
     let environment: String
     let providerEnvironment: String?
     let activitiesEnabled: Bool
+    let notifications: String?
     let latest: Activity?
     /// Activities designed in Home Assistant that target this iPhone.
     let custom: [Custom]
@@ -93,6 +101,7 @@ struct RemoteDeviceSummary: Equatable, Sendable {
         providerEnvironment = json["provider_environment"]?.string
         pushToStartRegistered = json["push_to_start_token"]?.string == "registered"
         activitiesEnabled = json["activities_enabled"]?.bool ?? false
+        notifications = json["notifications"]?.string
         custom = json["custom"]?.array?.compactMap { item in
             guard let id = item["id"]?.string, let name = item["name"]?.string else { return nil }
             let enabled = item["enabled"]?.bool ?? true
@@ -119,11 +128,15 @@ final class RemoteActivities {
     let hub: HAHub
     private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     private(set) var hasPushToStartToken = false
+    private(set) var notificationsAllowed = false
+    private(set) var hasNotificationToken = false
+    private(set) var pendingDestination: URL?
     private(set) var summaries: [UUID: RemoteDeviceSummary] = [:]
     private(set) var failures: [UUID: String] = [:]
     private(set) var busy: Set<UUID> = []
 
     @ObservationIgnored private var pushToStartToken: String?
+    @ObservationIgnored private var notificationToken: String?
     @ObservationIgnored private var updateTokens: [String: String] = [:]
     @ObservationIgnored private var followed: Set<String> = []
     @ObservationIgnored private var pressing: Set<UUID> = []
@@ -141,6 +154,10 @@ final class RemoteActivities {
         }
     }
 
+    func clearPendingDestination() {
+        pendingDestination = nil
+    }
+
     /// Relaunch and foreground reconciliation with `Activity.activities` and every bound installation.
     func reconcile() async {
         await hub.reload()
@@ -149,6 +166,7 @@ final class RemoteActivities {
             pushToStartToken = LiveActivityWire.hex(token)
             hasPushToStartToken = true
         }
+        await prepareNotifications()
         for profile in registered { try? await register(profile) }
         for activity in Activity<HomeActivity>.activities where !activity.attributes.isDemo {
             let lifecycle = activity.attributes.lifecycleID.uuidString
@@ -182,6 +200,7 @@ final class RemoteActivities {
                 _ = try await hub.command(profile, "home_live_activities/device/push_to_start_token",
                                           ["device_id": .string(deviceID), "token": .string(token)])
             }
+            try await uploadNotifications(profile, deviceID: deviceID)
             try await refresh(profile.id)
         } catch {
             failures[profile.id] = HAHub.message(error)
@@ -231,6 +250,51 @@ final class RemoteActivities {
         }
         guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return nil }
         return scheme == "https" || scheme == "homeassistant" ? url : nil
+    }
+
+    func setNotificationToken(_ token: String?) async {
+        notificationToken = token
+        hasNotificationToken = token != nil
+        await uploadNotifications()
+    }
+
+    func openNotification(installation: String?, link: String?) async {
+        await hub.reload()
+        pendingDestination = destination(installation: installation, link: link)
+    }
+
+    private func prepareNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        var status = await center.notificationSettings().authorizationStatus
+        if status == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+            status = await center.notificationSettings().authorizationStatus
+        }
+        notificationsAllowed = status == .authorized || status == .provisional || status == .ephemeral
+        if notificationsAllowed {
+            UIApplication.shared.registerForRemoteNotifications()
+        } else {
+            notificationToken = nil
+            hasNotificationToken = false
+            await uploadNotifications()
+        }
+    }
+
+    private func uploadNotifications() async {
+        for profile in registered {
+            guard let device = profile.liveActivityDeviceID else { continue }
+            try? await uploadNotifications(profile, deviceID: device)
+            try? await refresh(profile.id)
+        }
+    }
+
+    private func uploadNotifications(_ profile: HAProfile, deviceID: String) async throws {
+        var fields: [String: HAJSON] = [
+            "device_id": .string(deviceID),
+            "allowed": .bool(notificationsAllowed),
+        ]
+        fields["token"] = notificationToken.map(HAJSON.string) ?? .null
+        _ = try await hub.command(profile, "home_live_activities/device/notifications", fields)
     }
 
     /// A tap on a button Home Assistant put in one of its activities. The action itself is

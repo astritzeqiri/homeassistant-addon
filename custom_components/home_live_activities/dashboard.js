@@ -158,6 +158,7 @@ class HomeLiveActivities extends HTMLElement {
         </header>
         <div id="notice" role="status">Loading activities…</div>
         <div id="summary" class="summary"></div>
+        <section id="phones" aria-label="Registered phones"></section>
         <div class="workspace">
           <aside id="library" aria-label="Activities"></aside>
           <section id="workspace" aria-label="Activity editor"></section>
@@ -232,6 +233,7 @@ class HomeLiveActivities extends HTMLElement {
         return item;
       }));
       this.renderOverview();
+      this.renderPhones();
       if (!this.form && !this.find("preset-form")) {
         this.renderEditor();
       } else {
@@ -251,6 +253,7 @@ class HomeLiveActivities extends HTMLElement {
     const ready = devices.filter((device) =>
       device.activities_enabled && device.token_ready && device.supports_custom
       && device.environment === provider_environment);
+    const notifyReady = devices.filter((device) => device.notifications === "ready").length;
     const dashboardCount = activities.filter((activity) => activity.source === "dashboard").length;
     const running = activities.filter((activity) => activity.status.state === "active").length;
     const newButton = this.find("new");
@@ -259,7 +262,7 @@ class HomeLiveActivities extends HTMLElement {
     this.find("summary").innerHTML = `
       <section class="summary-card">
         <div class="summary-icon">${icon("cellphone")}</div>
-        <div><span>Registered phones</span><strong>${devices.length}</strong><small>${ready.length} ready for Live Activities</small></div>
+        <div><span>Registered phones</span><strong>${devices.length}</strong><small>${ready.length} ready for Live Activities · ${notifyReady} ready for notifications</small></div>
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("cloud-upload-outline")}</div>
@@ -280,6 +283,28 @@ class HomeLiveActivities extends HTMLElement {
             <small>${item.source === "yaml" ? "YAML · " : ""}${esc(item.enabled ? words(item.status.state) : "Disabled")}${item.warnings?.length ? " · " + item.warnings.length + " warning" + (item.warnings.length > 1 ? "s" : "") : ""}</small></span>
           ${icon("chevron-right")}
         </button>`).join("") : '<p class="muted empty-list">No activities yet.</p>'}`;
+  }
+
+  renderPhones() {
+    const devices = this.data.devices;
+    this.find("phones").innerHTML = `
+      <div class="library-heading"><h2>Phones</h2><span>${devices.length}</span></div>
+      <p class="muted phones-help">Names are used by <code>send_notification</code>. Leave a name empty to use the one the app reports.</p>
+      ${devices.length ? devices.map((device) => `
+        <article class="phone-row">
+          <div class="phone-meta">
+            <strong>${esc(device.name)}</strong>
+            <small>${esc(device.owner || "Unknown user")} · iOS ${esc(device.os_version)}${device.renamed ? " · App name: " + esc(device.app_name) : ""}</small>
+            <small>${esc(this.phoneStatus(device))} · Notifications: ${esc(this.notificationStatus(device))}</small>
+            ${device.last_notification ? `<small>Last notification: ${esc(words(device.last_notification.status))}</small>` : ""}
+          </div>
+          <label>Name<input data-rename="${esc(device.id)}" value="${esc(device.name)}" maxlength="64" spellcheck="false"></label>
+          <div class="phone-actions">
+            <button class="secondary" data-save-name="${esc(device.id)}">Save name</button>
+            ${device.renamed ? `<button class="secondary" data-reset-name="${esc(device.id)}">Use app name</button>` : ""}
+            <button class="secondary" data-test-notify="${esc(device.id)}" ${device.notifications === "ready" ? "" : "disabled"}>Send test</button>
+          </div>
+        </article>`).join("") : '<p class="muted empty-list">Connect the iPhone app to register a phone.</p>'}`;
   }
 
   // Presets ------------------------------------------------------------------
@@ -634,6 +659,18 @@ class HomeLiveActivities extends HTMLElement {
     return words(device.environment);
   }
 
+  notificationStatus(device) {
+    const labels = {
+      ready: "Ready",
+      app_update_needed: "App update needed",
+      notifications_off: "Off on this phone",
+      awaiting_notification_token: "Waiting for token",
+      provider_not_configured: "Provider not configured",
+      environment_mismatch: "Different push environment",
+    };
+    return labels[device.notifications] || words(device.notifications);
+  }
+
   delivery(item) {
     const states = item.status.devices || {};
     return `<section class="delivery" id="delivery">
@@ -812,6 +849,43 @@ class HomeLiveActivities extends HTMLElement {
     }
   }
 
+  async renamePhone(id, reset = false) {
+    if (this.mutating) return;
+    const input = this.shadowRoot.querySelector(`[data-rename="${CSS.escape(id)}"]`);
+    const name = reset ? null : (input?.value ?? "").trim() || null;
+    this.mutating = true;
+    try {
+      this.data = await this.request("rename_device", { device_id: id, name });
+      this.renderOverview();
+      this.renderPhones();
+      if (this.form) this.renderEditor(this.data.activities.find((item) => item.id === this.selected));
+      this.notice(name ? "Phone renamed." : "Phone name reset.");
+    } catch (error) {
+      this.notice(error.message || "Could not rename the phone.", true);
+    } finally {
+      this.mutating = false;
+    }
+  }
+
+  async testNotification(id) {
+    if (this.mutating) return;
+    this.mutating = true;
+    try {
+      const answer = await this.request("test_notification", { device_id: id });
+      this.data = answer;
+      this.renderOverview();
+      this.renderPhones();
+      const status = answer.result?.status;
+      this.notice(status === "accepted_by_provider"
+        ? "Test notification accepted by the provider. Check the phone."
+        : words(status || "delivery failed"), status !== "accepted_by_provider");
+    } catch (error) {
+      this.notice(error.message || "Could not send the test notification.", true);
+    } finally {
+      this.mutating = false;
+    }
+  }
+
   // Events -------------------------------------------------------------------
 
   structural(change) {
@@ -878,6 +952,9 @@ class HomeLiveActivities extends HTMLElement {
     }
     if (this.mutating) return;
     if (id === "refresh") return void this.refresh();
+    if (dataset.saveName) return void this.renamePhone(dataset.saveName);
+    if (dataset.resetName) return void this.renamePhone(dataset.resetName, true);
+    if (dataset.testNotify) return void this.testNotification(dataset.testNotify);
     if (id === "preview") return void this.preview();
     if (id === "delete") return void this.save(true);
     if (dataset.action && this.draft && !this.readonly) return void this.onAction(button);
@@ -1054,6 +1131,14 @@ const styles = `
   .link { background: none; color: var(--accent); font-weight: 600; padding: 8px 4px; }
   ha-icon { --mdc-icon-size: 19px; flex: none; }
   .summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 24px 0 20px; }
+  #phones { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; padding: 14px 16px 16px; margin: 0 0 20px; }
+  .phones-help { margin: 0 4px 12px; font-size: 13px; }
+  .phone-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(140px, .8fr) auto; gap: 12px; align-items: end; padding: 12px 4px; border-top: 1px solid var(--line); }
+  .phone-row:first-of-type { border-top: 0; }
+  .phone-meta { min-width: 0; }
+  .phone-meta strong, .phone-meta small { display: block; overflow-wrap: anywhere; }
+  .phone-meta small { margin-top: 3px; }
+  .phone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .summary-card, #library, #workspace { background: var(--surface); border: 1px solid var(--line); border-radius: 15px; min-width: 0; }
   .summary-card { display: flex; align-items: flex-start; gap: 12px; padding: 16px; }
   .summary-icon, .activity-icon, .empty-icon {
@@ -1210,6 +1295,7 @@ const styles = `
   }
   @container (max-width: 720px) {
     .workspace { grid-template-columns: 1fr; }
+    .phone-row { grid-template-columns: 1fr; align-items: stretch; }
     .summary { gap: 6px; }
     .summary-card { display: block; padding: 10px; }
     .summary-icon { margin-bottom: 8px; width: 30px; height: 30px; }
