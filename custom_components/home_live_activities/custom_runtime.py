@@ -1,10 +1,14 @@
 """Home Assistant runtime for dashboard and YAML activity definitions.
 
 Each definition gets a runner that tracks its templates. When an entity they
-read changes, the runner renders every field and hands the result to
+read changes, the runner renders the definition and hands the result to
 ``core.custom.reconcile``, which owns the start, update and end decisions.
 Runners start only once Home Assistant has finished starting, so entities that
 are still ``unavailable`` during startup cannot end a running activity.
+
+Templates also see ``run``, the values the activity's buttons have set, and
+``events``, upcoming events from the definition's calendars, which the runner
+reads every 15 minutes and at local midnight.
 """
 
 from __future__ import annotations
@@ -12,28 +16,54 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.exceptions import TemplateError
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers.event import (
     TrackTemplate,
     TrackTemplateResult,
     async_track_point_in_utc_time,
     async_track_template_result,
+    async_track_time_interval,
 )
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
-from .core import custom
+from .core import custom, presets
 from .core.engine import Engine
 
 LOG = logging.getLogger(__name__)
 DEFINITIONS_KEY = "home_live_activities.dashboard"
+CALENDAR_INTERVAL = timedelta(minutes=15)
+ACTION_TIMEOUT = 15
+# Rendered with ``parse_result`` so a template can produce a list, a number or a boolean.
+PARSED = {"active", "blocks", "items", "visible", "up"}
+
+
+def _compile(hass: HomeAssistant, value: Any) -> Any:
+    """Replace every template string in a definition value with a Template."""
+    if custom.is_template(value):
+        return Template(value, hass)
+    if isinstance(value, dict):
+        return {key: _compile(hass, item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_compile(hass, item) for item in value]
+    return value
+
+
+def _templates(value: Any) -> list[Template]:
+    if isinstance(value, Template):
+        return [value]
+    if isinstance(value, dict):
+        return [item for child in value.values() for item in _templates(child)]
+    if isinstance(value, list):
+        return [item for child in value for item in _templates(child)]
+    return []
 
 
 class Runner:
@@ -43,40 +73,55 @@ class Runner:
         self.definition = definition
         self.status: dict[str, Any] = {"state": "starting"}
         self.warnings: list[str] = []
-        self._fields = {name: self._template(definition[name]) for name in custom.RENDERED
-                        if definition.get(name) is not None}
-        self._rows = [{name: self._template(row[name]) for name in custom.ROW_FIELDS if name in row}
-                      for row in definition["rows"]]
+        self.events: list[dict[str, Any]] | None = None if definition["calendars"] else []
+        self._tree = {name: _compile(self.hass, definition[name])
+                      for name in ("active", "accent", "url", "blocks", "compact")}
         self._lock = asyncio.Lock()
         self._stopped = False
         self._unsubs: list[CALLBACK_TYPE] = []
+        self._tracking: CALLBACK_TYPE | None = None
         self._retry: CALLBACK_TYPE | None = None
-
-    def _template(self, value: Any) -> Template | Any:
-        return Template(value, self.hass) if custom.is_template(value) else value
+        self._midnight: CALLBACK_TYPE | None = None
+        self._presses: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     @property
-    def _templates(self) -> list[Template]:
-        values = list(self._fields.values()) + [item for row in self._rows for item in row.values()]
-        return [value for value in values if isinstance(value, Template)]
+    def run(self) -> dict[str, Any] | None:
+        return self.owner.engine.data["custom"]["runs"].get(self.definition["id"])
+
+    def variables(self) -> dict[str, Any]:
+        run = self.run
+        return {"run": dict(run["vars"]) if run else {}, "events": list(self.events or [])}
 
     @callback
     def start(self) -> None:
-        if templates := self._templates:
+        self._track()
+        if self.definition["calendars"]:
+            self._unsubs.append(async_track_time_interval(
+                self.hass, self._calendar_tick, CALENDAR_INTERVAL, name=f"home_live_activities {self.definition['id']} calendar"))
+            self.owner.background(self.load_events(), f"home_live_activities calendar {self.definition['id']}")
+        else:
+            self.schedule()
+
+    @callback
+    def _track(self) -> None:
+        """Track the templates with the current variables. Call again when they change."""
+        if self._tracking:
+            self._tracking()
+            self._tracking = None
+        if templates := _templates(self._tree):
+            variables = self.variables()
             info = async_track_template_result(
-                self.hass, [TrackTemplate(template, None) for template in templates], self._changed)
-            self._unsubs.append(info.async_remove)
-        self.schedule()
+                self.hass, [TrackTemplate(template, variables) for template in templates], self._changed)
+            self._tracking = info.async_remove
 
     @callback
     def stop(self) -> None:
         self._stopped = True
-        for unsub in self._unsubs:
-            unsub()
+        for unsub in [*self._unsubs, self._tracking, self._retry, self._midnight]:
+            if unsub:
+                unsub()
         self._unsubs.clear()
-        if self._retry:
-            self._retry()
-            self._retry = None
+        self._tracking = self._retry = self._midnight = None
 
     @callback
     def _changed(self, _event: Event | None, _updates: list[TrackTemplateResult]) -> None:
@@ -86,36 +131,73 @@ class Runner:
     def schedule(self) -> None:
         self.owner.background(self.refresh(), f"home_live_activities custom {self.definition['id']}")
 
-    def _render(self, value: Any, field: str, warnings: list[str], *, parse: bool = False) -> Any:
-        if not isinstance(value, Template):
-            return value
-        try:
-            return value.async_render(parse_result=parse)
-        except TemplateError:
-            warnings.append(f"{field}: template could not render")
-            return None
+    @callback
+    def variables_changed(self) -> None:
+        if not self._stopped:
+            self._track()
+            self.schedule()
+
+    async def _calendar_tick(self, _now: datetime) -> None:
+        await self.load_events()
+
+    async def load_events(self) -> None:
+        events = await self.owner.read_events(self.definition)
+        if self._stopped:
+            return
+        if events is not None:
+            self.events = events
+        self._schedule_midnight()
+        self.variables_changed()
+
+    @callback
+    def _schedule_midnight(self) -> None:
+        if self._midnight:
+            self._midnight()
+        zone = ZoneInfo(self.hass.config.time_zone)
+        tomorrow = (dt_util.now(zone) + timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
+
+        @callback
+        def fire(_now: datetime) -> None:
+            self._midnight = None
+            self.owner.background(self.load_events(), f"home_live_activities calendar {self.definition['id']}")
+
+        self._midnight = async_track_point_in_utc_time(self.hass, fire, dt_util.as_utc(tomorrow))
+
+    def _render(self, value: Any, where: str, variables: dict[str, Any], warnings: list[str],
+                parse: bool = False) -> Any:
+        if isinstance(value, Template):
+            try:
+                return value.async_render(variables, parse_result=parse)
+            except TemplateError as err:
+                warnings.append(f"{where}: template could not render ({err})"[:160])
+                return None
+        if isinstance(value, dict):
+            return {key: self._render(item, f"{where}.{key}", variables, warnings, key in PARSED)
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._render(item, f"{where}[{index}]", variables, warnings, False)
+                    for index, item in enumerate(value)]
+        return value
 
     def render(self) -> tuple[bool | None, custom.Rendered]:
         warnings: list[str] = []
-        values = {name: self._render(value, name, warnings, parse=name == "active")
-                  for name, value in self._fields.items()}
-        rows = [{name: self._render(value, f"row {index} {name}", warnings) for name, value in row.items()}
-                for index, row in enumerate(self._rows, 1)]
+        variables = self.variables()
+        values = {name: self._render(value, name, variables, warnings, name in PARSED)
+                  for name, value in self._tree.items()}
         active = custom.truthy(values.pop("active", None))
-        rendered = custom.build_content(self.definition, values, rows, ZoneInfo(self.hass.config.time_zone))
+        if self.events is None:
+            warnings.append("calendars: events are not available yet")
+            active = None
+        rendered = custom.build_content(self.definition, values, ZoneInfo(self.hass.config.time_zone))
         rendered.warnings[:0] = warnings
         return active, rendered
 
     def validate_templates(self) -> None:
-        fields = dict(self._fields)
-        for index, row in enumerate(self._rows, 1):
-            fields.update({f"row {index} {name}": value for name, value in row.items()})
-        for field, value in fields.items():
-            if isinstance(value, Template):
-                try:
-                    value.ensure_valid()
-                except TemplateError as err:
-                    raise custom.ContractError("invalid_field", f"{field}: {err}") from err
+        for template in _templates(self._tree):
+            try:
+                template.ensure_valid()
+            except TemplateError as err:
+                raise custom.ContractError("invalid_field", f"{self.definition['id']}: {err}") from err
 
     async def async_drain(self) -> None:
         """Wait for a refresh already in flight before replacing this runner."""
@@ -152,6 +234,84 @@ class Runner:
 
         self._retry = async_track_point_in_utc_time(self.hass, fire, dt_util.parse_datetime(when))
 
+    # Buttons -----------------------------------------------------------------
+
+    async def press(self, key: str, button_id: str, request_id: str, user_id: str,
+                    refusal: str | None = None) -> dict[str, Any]:
+        """Run a button's action once per request ID. A retry gets the first attempt's result,
+        even once that result has hidden the button or ended the activity."""
+        run = self.run
+        if run is None or run["key"] != key:
+            return {"status": "closed"}
+        if (earlier := custom.earlier_press(run, request_id)) is not None:
+            return earlier
+        if request_id in self._presses:
+            return await asyncio.shield(self._presses[request_id])
+        if run.get("ended"):
+            return {"status": "closed"}
+        if refusal:
+            return {"status": refusal}
+        future: asyncio.Future[dict[str, Any]] = self.hass.loop.create_future()
+        self._presses[request_id] = future
+        try:
+            result = await self._press(key, button_id, request_id, user_id)
+            future.set_result(result)
+            return result
+        except asyncio.CancelledError:
+            future.cancel()
+            raise
+        except Exception as err:
+            future.set_exception(err)
+            future.exception()  # Mark retrieved; the caller sees the error.
+            raise
+        finally:
+            self._presses.pop(request_id, None)
+
+    async def _press(self, key: str, button_id: str, request_id: str, user_id: str) -> dict[str, Any]:
+        action = self.definition["actions"].get(button_id)
+        if action is None:
+            return {"status": "unsupported"}
+        variables = {**self.variables(), "button": button_id}
+        if action.get("action"):
+            domain, service = action["action"].split(".", 1)
+            warnings: list[str] = []
+            data = self._render(_compile(self.hass, action.get("data") or {}), "data", variables, warnings, True)
+            if warnings:
+                return {"status": "failed", "reason": "template"}
+            try:
+                async with asyncio.timeout(ACTION_TIMEOUT):
+                    await self.hass.services.async_call(domain, service, data, blocking=True,
+                                                        context=Context(user_id=user_id))
+            except TimeoutError:
+                return {"status": "failed", "reason": "timeout"}
+            except (HomeAssistantError, ValueError) as err:
+                LOG.warning("Activity %s button %s failed: %s", self.definition["id"], button_id, type(err).__name__)
+                return {"status": "failed", "reason": type(err).__name__}
+        async with self._lock:
+            run = self.run
+            if run is None or run["key"] != key:
+                return {"status": "closed"}
+            values = action.get("set") or {}
+            warnings = []
+            rendered = self._render(_compile(self.hass, values), "set", variables, warnings, True)
+            run["vars"].update(rendered)
+            if len(run["vars"]) > custom.MAX_VARS:
+                run["vars"] = dict(list(run["vars"].items())[-custom.MAX_VARS:])
+            result = {"status": "done", "ended": bool(action.get("end"))}
+            custom.remember_press(run, request_id, result)
+            if action.get("end"):
+                run["ended"] = True
+                await custom.end_phones(self.owner.engine, key, dt_util.utcnow(), dismissal="immediate")
+            else:
+                # Show the result now instead of waiting for min_update_seconds.
+                run["urgent"] = True
+            await self.owner.save()
+        if values:
+            self.variables_changed()
+        else:
+            self.schedule()
+        return result
+
 
 class CustomActivities:
     """Owns one runner per definition and the definitions' shared run state."""
@@ -173,8 +333,22 @@ class CustomActivities:
         self._closed = False
         self._unsub_started: CALLBACK_TYPE | None = None
 
-    async def async_initialize(self, raw: Any) -> None:
-        self.managed = custom.validate_definitions(await self._store.async_load())
+    async def async_initialize(self, raw: Any, legacy_waste: dict[str, Any] | None = None) -> None:
+        stored = await self._store.async_load()
+        try:
+            self.managed = custom.validate_definitions(stored)
+        except custom.ContractError as err:
+            # Definitions saved for the first layout cannot be drawn by the new app.
+            # Keep the file untouched and start without them, so nothing is lost.
+            LOG.error("Saved Live Activities could not be loaded and are paused: %s", err)
+            self.error = f"Saved dashboard activities need to be recreated: {err}"
+            self.managed = {}
+        if legacy_waste and "waste" not in self.managed and len(self.managed) < custom.MAX_DEFINITIONS:
+            definition = presets.from_legacy_waste(legacy_waste, self.engine.data["devices"])
+            if definition is not None:
+                self.managed["waste"] = custom.validate_definition(definition)
+                await self._store.async_save(list(self.managed.values()))
+                LOG.info("Moved the waste reminder into a dashboard activity")
         await self.async_load(raw, initial=True)
         self._unsub_started = async_at_started(self.hass, self._at_started)
 
@@ -193,7 +367,7 @@ class CustomActivities:
                     for ident in duplicates:
                         del definitions[ident]
                     self.error = message
-                else:
+                elif not initial or not self.error:
                     self.error = None
                 self._yaml = definitions
             except custom.ContractError as err:
@@ -232,11 +406,54 @@ class CustomActivities:
             self.managed = managed
             await self._apply_definitions(prune=not self.error, removed=ident if raw is None else None)
 
-    def preview(self, raw: dict[str, Any]) -> dict[str, Any]:
-        runner = Runner(self, custom.validate_definition(raw))
+    async def preview(self, raw: dict[str, Any]) -> dict[str, Any]:
+        definition = custom.validate_definition(raw)
+        runner = Runner(self, definition)
         runner.validate_templates()
+        current = self._runners.get(definition["id"])
+        if definition["calendars"]:
+            if current is not None and current.definition["calendars"] == definition["calendars"]:
+                runner.events = current.events
+            else:
+                runner.events = await self.read_events(definition)
         active, rendered = runner.render()
-        return {"active": active, "content": rendered.content, "warnings": rendered.warnings}
+        return {"active": active, "content": rendered.content, "warnings": rendered.warnings,
+                "variables": runner.variables()}
+
+    async def read_events(self, definition: dict[str, Any]) -> list[dict[str, Any]] | None:
+        """Upcoming events from the definition's calendars. ``None`` when they cannot be read."""
+        zone = ZoneInfo(self.hass.config.time_zone)
+        start = dt_util.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+        entities = sorted({item["entity_id"] for item in definition["calendars"]})
+        try:
+            response = await self.hass.services.async_call(
+                "calendar", "get_events",
+                {"entity_id": entities, "start_date_time": start,
+                 "end_date_time": start + timedelta(days=definition["calendar_days"] + 1)},
+                blocking=True, return_response=True)
+        except Exception as err:  # Calendar integrations raise their own error types.
+            LOG.warning("Calendars for activity %s are unavailable: %s", definition["id"], type(err).__name__)
+            return None
+        return custom.events_from_calendars(response, definition["calendars"], dt_util.utcnow(), zone)
+
+    async def press(self, user_id: str, device_id: str, lifecycle_id: str, button_id: str,
+                    request_id: str) -> dict[str, Any]:
+        record = self.engine.pressable(user_id, device_id, lifecycle_id)
+        if record is None:
+            return {"status": "closed"}
+        ident = record["activity_key"].split(":")[1]
+        runner = self._runners.get(ident)
+        if runner is None:
+            return {"status": "closed"}
+        # A retry still gets its first result after that result hid the button or ended
+        # the activity. A new press needs an open activity that shows the button: the
+        # phone may still show one that the latest content has removed.
+        refusal = None
+        if record["phase"] not in ("starting", "active"):
+            refusal = "closed"
+        elif not self.engine.shows(record, button_id):
+            refusal = "unsupported"
+        return await runner.press(record["activity_key"], button_id, request_id, user_id, refusal)
 
     async def _apply_definitions(self, *, prune: bool, removed: str | None = None) -> None:
         definitions = {**self._yaml, **self.managed}
@@ -288,6 +505,10 @@ class CustomActivities:
         for runner in self._runners.values():
             runner.schedule()
 
+    def _status(self, ident: str) -> dict[str, Any]:
+        runner = self._runners.get(ident)
+        return runner.status if runner else {"state": "waiting_for_start"}
+
     def status(self) -> dict[str, Any]:
         runs = self.engine.data["custom"]["runs"]
         return {
@@ -295,7 +516,7 @@ class CustomActivities:
             "activities": [
                 {"id": ident, "name": definition["name"], "enabled": definition["enabled"],
                  "devices": definition["devices"], "run": (runs.get(ident) or {}).get("key"),
-                 "status": self._runners[ident].status if ident in self._runners else {"state": "waiting_for_start"},
+                 "status": self._status(ident),
                  "warnings": self._runners[ident].warnings if ident in self._runners else []}
                 for ident, definition in self.definitions.items()
             ],
@@ -308,7 +529,7 @@ class CustomActivities:
         for ident, definition in self.definitions.items():
             if device_id not in custom.targets(definition, devices):
                 continue
-            status = self._runners[ident].status if ident in self._runners else {"state": "waiting_for_start"}
+            status = self._status(ident)
             result.append({"id": ident, "name": definition["name"], "enabled": definition["enabled"],
                            "state": status.get("state"),
                            "delivery": (status.get("devices") or {}).get(device_id)})

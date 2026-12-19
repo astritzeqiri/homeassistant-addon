@@ -9,7 +9,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 
-from .core import contract, custom
+from .core import contract, custom, presets, view
 from .core.engine import supports
 from .runtime import DOMAIN, RUNTIME, Runtime
 
@@ -21,7 +21,7 @@ async def async_setup(hass: HomeAssistant) -> None:
     await hass.http.async_register_static_paths([
         StaticPathConfig(MODULE, str(Path(__file__).with_name("dashboard.js")), False),
     ])
-    for command in (read_dashboard, edit_activity, preview_activity, list_entities):
+    for command in (read_dashboard, edit_activity, preview_activity, list_entities, build_preset):
         websocket_api.async_register_command(hass, command)
 
 
@@ -62,7 +62,7 @@ def _snapshot(runtime: Runtime) -> dict[str, Any]:
             {
                 "id": ident,
                 "name": device["name"],
-                "supports_custom": supports(device, "custom"),
+                "supports_custom": supports(device),
                 "activities_enabled": device["activities_enabled"],
                 "token_ready": bool(device.get("push_to_start")),
                 "environment": device["environment"],
@@ -70,11 +70,21 @@ def _snapshot(runtime: Runtime) -> dict[str, Any]:
             for ident, device in registry["devices"].items()
         ],
         "provider_environment": runtime.engine.provider_environment,
-        "waste_enabled": registry["waste"]["enabled"],
-        "styles": contract.CUSTOM_STYLES,
-        "accents": contract.CUSTOM_ACCENTS,
-        "max_rows": contract.CUSTOM_MAX_ROWS,
         "max_activities": custom.MAX_DEFINITIONS,
+        "layout": {
+            "version": view.LAYOUT_VERSION,
+            "blocks": {kind: sorted(fields) for kind, fields in view.FIELDS.items()},
+            "item_fields": {kind: sorted(fields) for kind, fields in view.ITEM_FIELDS.items()},
+            "column_types": view.COLUMN_TYPES,
+            "max_blocks": view.MAX_BLOCKS,
+            "max_items": view.MAX_ITEMS,
+            "colors": view.COLORS,
+            "text_styles": view.TEXT_STYLES,
+            "alignments": view.ALIGNMENTS,
+            "progress_styles": view.PROGRESS_STYLES,
+            "button_styles": view.BUTTON_STYLES,
+        },
+        "presets": presets.catalog(),
     }
 
 
@@ -109,11 +119,11 @@ async def edit_activity(hass: HomeAssistant, connection: websocket_api.ActiveCon
     probatio.Required("definition"): dict,
 })
 @websocket_api.require_admin
-@callback
-def preview_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+@websocket_api.async_response
+async def preview_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     if runtime := _runtime(hass, connection, msg):
         try:
-            result = runtime.custom.preview(msg["definition"])
+            result = await runtime.custom.preview(msg["definition"])
         except contract.ContractError as err:
             connection.send_error(msg["id"], err.code, str(err))
             return
@@ -126,3 +136,20 @@ def preview_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnec
 def list_entities(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Supply suggestions even if the frontend has not subscribed to entity states."""
     connection.send_result(msg["id"], sorted(hass.states.async_entity_ids()))
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/dashboard/preset",
+    probatio.Required("preset"): probatio.All(str, probatio.Length(min=1, max=32)),
+    probatio.Required("inputs"): dict,
+})
+@websocket_api.require_admin
+@callback
+def build_preset(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Fill in a preset. The result is a draft that the dashboard opens for editing."""
+    try:
+        definition = presets.build(msg["preset"], msg["inputs"])
+    except contract.ContractError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], definition)

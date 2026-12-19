@@ -130,7 +130,7 @@
   "services": {
     "start": {
       "name": "Start Live Activity",
-      "description": "Start a waste or custom Live Activity on a registered phone (schema version 1)."
+      "description": "Start a Live Activity made of layout blocks on a registered phone (schema version 2)."
     },
     "update": {
       "name": "Update Live Activity",

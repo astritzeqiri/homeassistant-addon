@@ -8,6 +8,10 @@ This document is intentionally suitable for public sharing. It contains no real 
 
 ---
 
+## Design decision that overrides the sections below
+
+The integration designs and runs every Live Activity; the app does not know what any activity means. Where later sections describe app-side waste, printer or irrigation layouts, typed payloads, entity or calendar mappings in the app, or bundled bin artwork, read them as activities that Home Assistant builds from generic layout blocks, with presets for those cases. The app draws whatever blocks it receives, sends button presses back by ID, and needs a release only for a new kind of block. See `docs/custom-activities.md`.
+
 ## Your role and delivery expectations
 
 Act as a senior iOS engineer, Home Assistant integration developer, backend engineer, and interaction designer. Build a maintainable personal iPhone app for beautifully designed, interactive Home Assistant Live Activities.

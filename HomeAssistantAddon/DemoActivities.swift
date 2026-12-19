@@ -9,12 +9,13 @@ final class DemoActivities {
 
     struct Session: Identifiable {
         let id: String
-        let content: ActivityContent<HomeActivity.ContentState>
+        let lifecycleID: UUID
+        var step: DemoSample.Step
     }
 
-    private(set) var sessions: [ActivityKind: Session] = [:]
-    private(set) var busy: Set<ActivityKind> = []
-    private(set) var feedback: [ActivityKind: String] = [:]
+    private(set) var sessions: [DemoSample: Session] = [:]
+    private(set) var busy: Set<DemoSample> = []
+    private(set) var feedback: [DemoSample: String] = [:]
     private(set) var enabled = ActivityAuthorizationInfo().areActivitiesEnabled
 
     private init() {
@@ -23,11 +24,17 @@ final class DemoActivities {
 
     func refresh() {
         enabled = ActivityAuthorizationInfo().areActivitiesEnabled
-        var current: [ActivityKind: Session] = [:]
+        var current: [DemoSample: Session] = [:]
         for activity in Activity<HomeActivity>.activities where isActiveDemo(activity) {
-            current[activity.attributes.kind] = Session(id: activity.id, content: activity.content)
+            guard let sample = DemoSample(rawValue: activity.attributes.template) else { continue }
+            let step = sessions[sample].flatMap { $0.id == activity.id ? $0.step : nil } ?? DemoSample.Step()
+            current[sample] = Session(id: activity.id, lifecycleID: activity.attributes.lifecycleID, step: step)
         }
         sessions = current
+    }
+
+    func owns(_ lifecycleID: UUID) -> Bool {
+        Activity<HomeActivity>.activities.contains { $0.attributes.isDemo && $0.attributes.lifecycleID == lifecycleID }
     }
 
     func observeAuthorization() async {
@@ -48,72 +55,46 @@ final class DemoActivities {
         }
     }
 
-    func start(_ content: ActivityContent<HomeActivity.ContentState>) {
+    func start(_ sample: DemoSample) {
         refresh()
-        let kind = content.state.payload.kind
-        guard enabled, sessions[kind] == nil, !busy.contains(kind) else { return }
+        guard enabled, sessions[sample] == nil, !busy.contains(sample) else { return }
         do {
-            let attributes = HomeActivity(lifecycleID: UUID(), kind: kind, isDemo: true)
-            let activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
-            sessions[kind] = Session(id: activity.id, content: content)
-            feedback[kind] = "Live Activity started"
+            let attributes = HomeActivity(lifecycleID: UUID(), template: sample.rawValue, isDemo: true)
+            let activity = try Activity.request(attributes: attributes, content: sample.content(), pushType: nil)
+            sessions[sample] = Session(id: activity.id, lifecycleID: attributes.lifecycleID, step: DemoSample.Step())
+            feedback[sample] = "Live Activity started"
         } catch {
-            feedback[kind] = "Couldn’t start a Live Activity on this device."
+            feedback[sample] = "Couldn’t start a Live Activity on this device."
         }
     }
 
-    func update(_ content: ActivityContent<HomeActivity.ContentState>) async {
-        let kind = content.state.payload.kind
-        guard let id = sessions[kind]?.id, busy.insert(kind).inserted else { return }
-        defer { busy.remove(kind) }
-        await Self.updateActivity(id, content: content)
+    /// Send the sample again, as a push from Home Assistant would, with fresh timers.
+    func update(_ sample: DemoSample) async {
+        guard let session = sessions[sample], busy.insert(sample).inserted else { return }
+        defer { busy.remove(sample) }
+        await Self.updateActivity(session.id, content: sample.content(session.step))
         refresh()
-        feedback[kind] = sessions[kind] == nil ? "The Live Activity ended." : "Live Activity updated"
+        feedback[sample] = sessions[sample] == nil ? "The Live Activity ended." : "Live Activity updated"
     }
 
-    func end(_ kind: ActivityKind) async {
-        guard let id = sessions[kind]?.id, busy.insert(kind).inserted else { return }
-        defer { busy.remove(kind) }
+    func end(_ sample: DemoSample) async {
+        guard let id = sessions[sample]?.id, busy.insert(sample).inserted else { return }
+        defer { busy.remove(sample) }
         await Self.endActivity(id)
         refresh()
-        feedback[kind] = "Live Activity ended"
+        feedback[sample] = "Live Activity ended"
     }
 
-    func perform(_ action: DemoAction, for id: UUID) async {
+    /// A button on a demo activity. Here the sample plays the part of the Home Assistant action.
+    func press(_ button: String, for lifecycleID: UUID) async {
         refresh()
-        guard let activity = Activity<HomeActivity>.activities.first(where: { $0.attributes.isDemo && $0.attributes.lifecycleID == id }),
-              activity.activityState == .active,
-              activity.content.staleDate.map({ $0 > .now }) ?? true else { return }
-
-        let now = Date.now
-        var state = activity.content.state
-        switch (state.payload, action) {
-        case (.waste(var pickup), .markOut) where !pickup.prepared:
-            pickup.prepared = true
-            state.payload = .waste(pickup)
-        case (.printer(var job), .pausePrint) where job.stage == .printing:
-            job.pausedSeconds = max(0, Int(job.countdown?.end.timeIntervalSince(now) ?? 0))
-            job.countdown = nil
-            job.stage = .paused
-            state.payload = .printer(job)
-        case (.printer(var job), .resumePrint) where job.stage == .paused:
-            job.countdown = ActivityCountdown(start: now, end: now.addingTimeInterval(Double(job.pausedSeconds ?? 0)))
-            job.pausedSeconds = nil
-            job.stage = .printing
-            state.payload = .printer(job)
-        case (.irrigation(var session), .stopWatering) where session.stage == .watering:
-            session.stage = .inactive
-            session.countdown = nil
-            state.payload = .irrigation(session)
-        case (.irrigation(var session), .extendWatering) where session.stage == .watering && !session.extended:
-            guard let countdown = session.countdown, countdown.end > now else { return }
-            session.countdown = ActivityCountdown(start: countdown.start, end: countdown.end.addingTimeInterval(300))
-            session.extended = true
-            state.payload = .irrigation(session)
-        default:
+        guard let (sample, session) = sessions.first(where: { $0.value.lifecycleID == lifecycleID }).map({ ($0.key, $0.value) }) else { return }
+        guard let next = sample.next(session.step, pressed: button) else {
+            await end(sample)
             return
         }
-        await update(ActivityContent(state: state, staleDate: activity.content.staleDate))
+        sessions[sample]?.step = next
+        await update(sample)
     }
 
     // Resolve the ActivityKit handle on the same executor used for its async methods.

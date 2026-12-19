@@ -30,8 +30,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "provider_health": (hass.data.get("home_live_activities_provider_health") or {}).get("state"),
         "devices": devices,
         "activities": activities,
-        "waste": async_redact_data(registry.get("waste", {}), {"device_id"}),
-        "waste_status": runtime.waste_status if runtime else None,
         "custom": {**runtime.custom.status(), "activities": [
             {**async_redact_data(item, {"devices"}), "status": {"state": item["status"].get("state")}}
             for item in runtime.custom.status()["activities"]]} if runtime and runtime.custom else None,

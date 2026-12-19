@@ -3,7 +3,7 @@
 from datetime import timedelta
 from unittest import TestCase
 
-from harness import USER, contract, make, registered, run, waste_request
+from harness import KEY, USER, contract, labels, make, registered, run, request
 
 UPDATE_TOKEN = "cd" * 32
 ROTATED = "ef" * 32
@@ -11,7 +11,7 @@ ROTATED = "ef" * 32
 
 async def started(engine, provider, **kwargs):
     device = await registered(engine, **kwargs)
-    result = await engine.start(waste_request("start", device))
+    result = await engine.start(request("start", device))
     return device, result
 
 
@@ -58,7 +58,7 @@ class LifecycleTests(TestCase):
             self.assertEqual(push["input-push-token"], 1)
             self.assertEqual(push["attributes"]["lifecycleID"], result["lifecycle_id"])
             self.assertTrue(provider.transport.requests[0]["url"].endswith("/3/device/" + "ab" * 32))
-            again = await engine.start(waste_request("start", device))
+            again = await engine.start(request("start", device))
             self.assertEqual(again["status"], "duplicate")
             self.assertEqual(len(provider.pushes), 1, "repeated delivery does not start a second activity")
         run(scenario())
@@ -73,8 +73,8 @@ class LifecycleTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            first = await engine.start(waste_request("start", device, request_id="r1"))
-            retry = await engine.start(waste_request("start", device, items=("bio",), request_id="r1"))
+            first = await engine.start(request("start", device, request_id="r1"))
+            retry = await engine.start(request("start", device, items=("bio",), request_id="r1"))
             self.assertEqual(retry["status"], "duplicate")
             self.assertEqual(retry["lifecycle_id"], first["lifecycle_id"])
             self.assertEqual(len(provider.pushes), 1)
@@ -85,8 +85,8 @@ class LifecycleTests(TestCase):
 
         async def scenario():
             device, result = await started(engine, provider)
-            await engine.update(waste_request("update", device, items=("bio", "paper", "packaging")))
-            await engine.update(waste_request("update", device, items=("bio", "packaging")))
+            await engine.update(request("update", device, items=("bio", "paper", "packaging")))
+            await engine.update(request("update", device, items=("bio", "packaging")))
             self.assertEqual(len(provider.pushes), 1, "no update is sent before the phone reports a token")
             answer = await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="kit-1",
                                             token=UPDATE_TOKEN, state="active")
@@ -94,9 +94,9 @@ class LifecycleTests(TestCase):
             self.assertEqual(len(provider.pushes), 2)
             update = provider.pushes[1]
             self.assertEqual(update["event"], "update")
-            self.assertEqual(update["content-state"]["payload"]["waste"]["items"], ["bio", "packaging"])
+            self.assertEqual(labels(update["content-state"]), ["bio", "packaging"])
             self.assertTrue(provider.transport.requests[1]["url"].endswith(UPDATE_TOKEN))
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["history"][-1]["status"], "accepted_by_provider")
+            self.assertEqual(engine.record(device, KEY)["history"][-1]["status"], "accepted_by_provider")
         run(scenario())
 
     def test_end_before_token_is_held_then_sent(self):
@@ -104,7 +104,7 @@ class LifecycleTests(TestCase):
 
         async def scenario():
             device, result = await started(engine, provider)
-            ending = await engine.end(waste_request("end", device))
+            ending = await engine.end(request("end", device))
             self.assertEqual(ending["status"], "ending")
             self.assertEqual(ending["delivery"], "awaiting_update_token")
             answer = await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="kit",
@@ -121,14 +121,14 @@ class LifecycleTests(TestCase):
         async def scenario():
             device, result = await started(engine, provider)
             await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="kit", token=UPDATE_TOKEN, state="active")
-            await engine.end(waste_request("end", device))
+            await engine.end(request("end", device))
             sent = len(provider.pushes)
             clock.advance(minutes=5)
-            late = await engine.update(waste_request("update", device))
+            late = await engine.update(request("update", device))
             self.assertEqual((late["status"], late["reason"]), ("rejected", "ended"))
-            restart = await engine.start(waste_request("start", device))
+            restart = await engine.start(request("start", device))
             self.assertEqual((restart["status"], restart["reason"]), ("rejected", "ended"))
-            again = await engine.end(waste_request("end", device))
+            again = await engine.end(request("end", device))
             self.assertEqual(again["status"], "duplicate")
             self.assertEqual(len(provider.pushes), sent)
             observed = await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="kit",
@@ -142,11 +142,11 @@ class LifecycleTests(TestCase):
         async def scenario():
             device, result = await started(engine, provider)
             await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="k", token=UPDATE_TOKEN, state="active")
-            newer = await engine.update(waste_request("update", device, items=("bio",), issued_at="2026-12-20T15:00:00Z"))
+            newer = await engine.update(request("update", device, items=("bio",), issued_at="2026-12-20T15:00:00Z"))
             self.assertEqual(newer["status"], "updated")
-            older = await engine.update(waste_request("update", device, items=("paper",), issued_at="2026-12-20T14:59:00Z"))
+            older = await engine.update(request("update", device, items=("paper",), issued_at="2026-12-20T14:59:00Z"))
             self.assertEqual((older["status"], older["reason"]), ("rejected", "stale"))
-            self.assertEqual(provider.pushes[-1]["content-state"]["payload"]["waste"]["items"], ["bio"])
+            self.assertEqual(labels(provider.pushes[-1]["content-state"]), ["bio"])
         run(scenario())
 
     def test_update_after_deadline_ends_instead_of_updating(self):
@@ -154,11 +154,11 @@ class LifecycleTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            start = waste_request("start", device, deadline="2026-12-20T22:00:00Z")
+            start = request("start", device, deadline="2026-12-20T22:00:00Z")
             result = await engine.start(start)
             await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="k", token=UPDATE_TOKEN, state="active")
             clock.now = contract.parse_utc("2026-12-20T22:00:30Z", "now")
-            late = await engine.update(waste_request("update", device, items=("bio",)))
+            late = await engine.update(request("update", device, items=("bio",)))
             self.assertEqual((late["status"], late["reason"]), ("rejected", "expired"))
             self.assertEqual(provider.pushes[-1]["event"], "end")
         run(scenario())
@@ -171,8 +171,8 @@ class LifecycleTests(TestCase):
             answer = await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="k", token=None,
                                             state="dismissed")
             self.assertEqual(answer["status"], "ended")
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["status"], "dismissed_on_device")
-            self.assertEqual((await engine.update(waste_request("update", device)))["reason"], "ended")
+            self.assertEqual(engine.record(device, KEY)["status"], "dismissed_on_device")
+            self.assertEqual((await engine.update(request("update", device)))["reason"], "ended")
         run(scenario())
 
     def test_unknown_lifecycle_is_reported_for_local_cleanup(self):
@@ -196,18 +196,18 @@ class TokenRotationTests(TestCase):
             await engine.associate(USER, device, lifecycle, activitykit_id="k", token=UPDATE_TOKEN, state="active")
             rotated = await engine.associate(USER, device, lifecycle, activitykit_id="k", token=ROTATED, state="active")
             self.assertEqual(rotated["token_generation"], 2)
-            await engine.update(waste_request("update", device, items=("bio",)))
+            await engine.update(request("update", device, items=("bio",)))
             self.assertTrue(provider.transport.requests[-1]["url"].endswith(ROTATED))
 
             provider.script((410, "Unregistered"))
-            await engine.update(waste_request("update", device, items=("paper",)))
-            record = engine.record(device, "waste:2026-12-21")
+            await engine.update(request("update", device, items=("paper",)))
+            record = engine.record(device, KEY)
             self.assertIsNone(record["update_token"])
             self.assertEqual(record["status"], "update_token_rejected")
-            self.assertEqual(record["pending"]["content_state"]["payload"]["waste"]["items"], ["paper"])
+            self.assertEqual(labels(record["pending"]["content_state"]), ["paper"])
             await engine.associate(USER, device, lifecycle, activitykit_id="k", token=UPDATE_TOKEN, state="active")
-            self.assertEqual(provider.pushes[-1]["content-state"]["payload"]["waste"]["items"], ["paper"])
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["update_token"]["generation"], 3)
+            self.assertEqual(labels(provider.pushes[-1]["content-state"]), ["paper"])
+            self.assertEqual(engine.record(device, KEY)["update_token"]["generation"], 3)
         run(scenario())
 
     def test_rejected_push_to_start_token_waits_for_a_new_token(self):
@@ -216,11 +216,11 @@ class TokenRotationTests(TestCase):
         async def scenario():
             device = await registered(engine)
             provider.script((400, "BadDeviceToken"))
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual((result["phase"], result["delivery"]), ("starting", "push_to_start_token_rejected"))
             self.assertEqual(engine.device_status(USER, device)["push_to_start_token"], "missing")
             await engine.set_push_to_start_token(USER, device, ROTATED)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "active")
+            self.assertEqual(engine.record(device, KEY)["phase"], "active")
             self.assertTrue(provider.transport.requests[-1]["url"].endswith(ROTATED))
         run(scenario())
 
@@ -232,7 +232,7 @@ class DeliveryFailureTests(TestCase):
         async def scenario():
             device = await registered(engine)
             provider.script((503, "ServiceUnavailable"), (429, "TooManyRequests"))
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual(result["delivery"], "retry_scheduled")
             await engine.process_due()
             self.assertEqual(len(provider.pushes), 1, "not retried before its backoff")
@@ -243,7 +243,7 @@ class DeliveryFailureTests(TestCase):
             self.assertEqual(len(provider.pushes), 3)
             self.assertEqual(len({request["headers"]["apns-id"] for request in provider.transport.requests}), 1,
                              "a retry keeps its dispatch ID")
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "active")
+            self.assertEqual(engine.record(device, KEY)["phase"], "active")
         run(scenario())
 
     def test_retries_stop_after_max_attempts(self):
@@ -252,12 +252,12 @@ class DeliveryFailureTests(TestCase):
         async def scenario():
             device = await registered(engine)
             provider.script(*[(500, "InternalServerError")] * 10)
-            await engine.start(waste_request("start", device))
+            await engine.start(request("start", device))
             for _ in range(10):
                 clock.advance(minutes=6)
                 await engine.process_due()
             self.assertEqual(len(provider.pushes), 5)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "failed")
+            self.assertEqual(engine.record(device, KEY)["phase"], "failed")
         run(scenario())
 
     def test_ambiguous_start_is_never_resent(self):
@@ -266,11 +266,11 @@ class DeliveryFailureTests(TestCase):
         async def scenario():
             device = await registered(engine)
             provider.script((0, None))  # Timeout after the request was written.
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual(result["delivery"], "start_unconfirmed")
             clock.advance(minutes=10)
             await engine.process_due()
-            await engine.start(waste_request("start", device))
+            await engine.start(request("start", device))
             self.assertEqual(len(provider.pushes), 1)
         run(scenario())
 
@@ -280,12 +280,12 @@ class DeliveryFailureTests(TestCase):
         async def scenario():
             device = await registered(engine)
             provider.script((400, "BadTopic"))
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual(result["phase"], "failed")
             clock.advance(minutes=30)
             await engine.process_due()
             self.assertEqual(len(provider.pushes), 1)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["history"][-1]["detail"], "BadTopic")
+            self.assertEqual(engine.record(device, KEY)["history"][-1]["detail"], "BadTopic")
         run(scenario())
 
 
@@ -295,14 +295,15 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine, enabled=False, token=None)
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual(result["delivery"], "live_activities_disabled")
             await engine.register_device(USER, device_id=device, name="p", app_id="a.b.c", environment="development",
-                                         os_version="18.2", activities_enabled=True)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["status"], "awaiting_push_to_start_token")
+                                         os_version="18.2", activities_enabled=True, activity_types=["custom"],
+                                         custom_layout=2)
+            self.assertEqual(engine.record(device, KEY)["status"], "awaiting_push_to_start_token")
             self.assertEqual(provider.pushes, [])
             await engine.set_push_to_start_token(USER, device, "ab" * 32)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "active")
+            self.assertEqual(engine.record(device, KEY)["phase"], "active")
         run(scenario())
 
     def test_environment_mismatch_never_reaches_apns(self):
@@ -310,7 +311,7 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            result = await engine.start(waste_request("start", device))
+            result = await engine.start(request("start", device))
             self.assertEqual(result["delivery"], "environment_mismatch")
             self.assertEqual(provider.pushes, [])
         run(scenario())
@@ -321,7 +322,7 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            self.assertEqual((await engine.start(waste_request("start", device)))["delivery"], "provider_not_configured")
+            self.assertEqual((await engine.start(request("start", device)))["delivery"], "provider_not_configured")
         run(scenario())
 
     def test_start_window_closes_without_a_late_start(self):
@@ -329,11 +330,11 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine, token=None)
-            await engine.start(waste_request("start", device, deadline="2026-12-20T22:00:00Z"))
+            await engine.start(request("start", device, deadline="2026-12-20T22:00:00Z"))
             clock.now = contract.parse_utc("2026-12-20T22:01:00Z", "now")
             await engine.process_due()
             await engine.set_push_to_start_token(USER, device, "ab" * 32)
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "expired")
+            self.assertEqual(engine.record(device, KEY)["phase"], "expired")
             self.assertEqual(provider.pushes, [])
         run(scenario())
 
@@ -342,13 +343,13 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            await engine.start(waste_request("start", device, deadline="2026-12-20T22:00:00Z"))
+            await engine.start(request("start", device, deadline="2026-12-20T22:00:00Z"))
             clock.now = contract.parse_utc("2026-12-20T22:00:00Z", "now")
             await engine.process_due()
-            self.assertEqual(engine.record(device, "waste:2026-12-21")["phase"], "ending")
+            self.assertEqual(engine.record(device, KEY)["phase"], "ending")
             clock.advance(hours=1, minutes=1)
             await engine.process_due()
-            record = engine.record(device, "waste:2026-12-21")
+            record = engine.record(device, KEY)
             self.assertEqual((record["phase"], record["status"]), ("expired", "expired_without_update_token"))
         run(scenario())
 
@@ -377,6 +378,6 @@ class DiagnosisTests(TestCase):
 
         async def scenario():
             device = await registered(engine)
-            result = await engine.start(waste_request("start", device, deadline="2026-12-21T12:00:00Z"))
+            result = await engine.start(request("start", device, deadline="2026-12-21T12:00:00Z"))
             self.assertEqual(contract.parse_utc(result["deadline"], "d"), clock.now + timedelta(hours=8))
         run(scenario())

@@ -3,25 +3,75 @@
   "activity_type": "custom",
   "content": {
     "accent": "teal",
-    "progress": 0.8,
-    "rows": [
+    "blocks": [
       {
-        "label": "Spin",
-        "value": "1200 rpm"
+        "status": "Spinning",
+        "subtitle": "Cotton 40°",
+        "symbol": "washer.fill",
+        "title": "Washing machine",
+        "type": "header"
+      },
+      {
+        "text": "80%",
+        "type": "progress",
+        "value": 0.8
+      },
+      {
+        "items": [
+          {
+            "end": "2026-12-20T15:10:00Z",
+            "label": "Done in",
+            "type": "timer"
+          },
+          {
+            "items": [
+              {
+                "label": "Spin",
+                "symbol": "tornado",
+                "value": "1200 rpm"
+              }
+            ],
+            "type": "rows"
+          }
+        ],
+        "type": "columns"
+      },
+      {
+        "items": [
+          {
+            "id": "pause",
+            "label": "Pause",
+            "symbol": "pause.fill"
+          },
+          {
+            "id": "stop",
+            "label": "Stop",
+            "style": "destructive",
+            "symbol": "stop.fill"
+          }
+        ],
+        "type": "buttons"
       }
     ],
-    "status": "Spinning",
-    "style": "progress",
-    "subtitle": "Cotton 40°",
-    "symbol": "washer.fill",
-    "template": "washer",
-    "timer": {
-      "counts_down": true,
-      "end": "2026-12-20T15:10:00Z"
+    "compact": {
+      "leading": {
+        "color": "teal",
+        "symbol": "washer.fill"
+      },
+      "minimal": {
+        "progress": 0.8
+      },
+      "trailing": {
+        "timer": {
+          "end": "2026-12-20T15:10:00Z"
+        }
+      }
     },
-    "title": "Washing machine"
+    "template": "washer",
+    "url": "/lovelace/laundry"
   },
   "device_id": "0123456789abcdef0123456789abcdef",
   "issued_at": "2026-12-20T14:40:00Z",
-  "schema_version": 1
+  "request_id": "washer-update-1",
+  "schema_version": 2
 }

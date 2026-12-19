@@ -1,18 +1,22 @@
 {
   "content_state": {
-    "payload": {
-      "custom": {
-        "accent": "green",
-        "status": "Done",
-        "style": "standard",
-        "subtitle": "Ready to unload",
-        "symbol": "checkmark.circle.fill",
-        "template": "washer",
-        "title": "Washing machine"
-      }
-    },
-    "schemaVersion": 1
+    "schemaVersion": 2,
+    "view": {
+      "accent": "green",
+      "blocks": [
+        {
+          "color": "green",
+          "status": "Done",
+          "subtitle": "Ready to unload",
+          "symbol": "checkmark.circle.fill",
+          "title": "Washing machine",
+          "type": "header"
+        }
+      ],
+      "template": "washer"
+    }
   },
+  "dismissal_date": 1797804000,
   "dispatch_id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
   "environment": "development",
   "event": "end",

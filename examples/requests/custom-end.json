@@ -3,15 +3,21 @@
   "activity_type": "custom",
   "content": {
     "accent": "green",
-    "status": "Done",
-    "style": "standard",
-    "subtitle": "Ready to unload",
-    "symbol": "checkmark.circle.fill",
-    "template": "washer",
-    "title": "Washing machine"
+    "blocks": [
+      {
+        "color": "green",
+        "status": "Done",
+        "subtitle": "Ready to unload",
+        "symbol": "checkmark.circle.fill",
+        "title": "Washing machine",
+        "type": "header"
+      }
+    ],
+    "template": "washer"
   },
   "device_id": "0123456789abcdef0123456789abcdef",
   "dismissal": "default",
   "issued_at": "2026-12-20T15:10:00Z",
-  "schema_version": 1
+  "request_id": "washer-end-1",
+  "schema_version": 2
 }

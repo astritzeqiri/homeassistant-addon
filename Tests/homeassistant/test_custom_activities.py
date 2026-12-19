@@ -1,36 +1,53 @@
-"""Activities defined in Home Assistant: definitions, rendering fallbacks, and the run lifecycle."""
+"""Activities defined in Home Assistant: definitions, block rendering, calendars, presets and runs."""
 
+import json
 from datetime import datetime, timezone
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
 import fixtures
+import minischema
 from harness import USER, contract, core, make, run
 
-custom = core.custom
+custom, presets, view = core.custom, core.presets, core.view
 ZONE = ZoneInfo("Europe/Ljubljana")
+NOW = datetime(2026, 12, 20, 14, 30, tzinfo=timezone.utc)
+
+BLOCKS = [
+    {"type": "header", "symbol": "washer.fill", "title": "Washer", "status": "{{ states('sensor.washer') }}"},
+    {"type": "progress", "value": "{{ states('sensor.washer_progress') }}"},
+    {"type": "rows", "items": [{"label": "Spin", "value": "{{ states('sensor.spin') }}"}]},
+    {"type": "buttons", "items": [{"id": "stop", "label": "Stop", "symbol": "stop.fill"}]},
+]
 
 
 def definition(**changes):
     raw = {"id": "washer", "name": "Washing machine", "active": "{{ is_state('sensor.washer', 'running') }}",
-           "title": "Washer", "style": "progress", "progress": "{{ states('sensor.washer_progress') }}",
-           "symbol": "washer.fill", "accent": "teal", "rows": [{"label": "Spin", "value": "{{ states('sensor.spin') }}"}]}
+           "accent": "teal", "blocks": BLOCKS, "actions": {"stop": {"action": "script.turn_on",
+                                                                     "data": {"entity_id": "script.stop_washer"}}}}
     raw.update(changes)
     return custom.validate_definition(raw)
 
 
-def content(progress=42, **values):
-    base = {"title": "Washer", "style": "progress", "progress": progress, "symbol": "washer.fill", "accent": "teal"}
-    base.update(values)
-    rendered = custom.build_content(definition(), base, [{"label": "Spin", "value": "1200 rpm"}], ZONE)
+def render(blocks, defn=None, **values):
+    defn = defn or definition()
+    return custom.build_content(defn, {"blocks": blocks, **values}, ZONE)
+
+
+def content(progress=42, status="Running"):
+    rendered = render([
+        {"type": "header", "symbol": "washer.fill", "title": "Washer", "status": status},
+        {"type": "progress", "value": progress},
+        {"type": "buttons", "items": [{"id": "stop", "label": "Stop"}]},
+    ])
     assert rendered.content is not None, rendered.warnings
     return rendered.content
 
 
-async def phone(engine, *, types=("waste", "custom"), token="ab" * 32):
+async def phone(engine, *, layout=view.LAYOUT_VERSION, token="ab" * 32):
     status = await engine.register_device(USER, device_id=None, name="Fixture phone", app_id="com.example.app",
                                           environment="development", os_version="18.2", activities_enabled=True,
-                                          activity_types=list(types) if types is not None else None, custom_layout=1)
+                                          activity_types=["custom"] if layout else None, custom_layout=layout)
     if token:
         await engine.set_push_to_start_token(USER, status["device_id"], token)
     return status["device_id"]
@@ -38,74 +55,196 @@ async def phone(engine, *, types=("waste", "custom"), token="ab" * 32):
 
 class DefinitionTests(TestCase):
     def test_defaults(self):
-        value = custom.validate_definition({"id": "door", "active": True, "title": "Door"})
-        self.assertEqual((value["devices"], value["style"], value["accent"], value["max_hours"],
-                          value["min_update_seconds"], value["dismissal"]), ("all", "standard", "blue", 8, 30, "immediate"))
+        value = custom.validate_definition({"id": "door", "active": True, "blocks": [{"type": "header", "title": "Door"}]})
+        self.assertEqual((value["devices"], value["max_hours"], value["min_update_seconds"], value["dismissal"],
+                          value["actions"], value["calendars"], value["compact"]),
+                         ("all", 8, 30, "immediate", {}, [], {}))
 
     def test_templates_are_accepted_where_literals_would_be_checked(self):
-        value = definition(style="{{ 'timer' if is_state('x', 'on') else 'standard' }}", accent="{{ 'red' }}")
-        self.assertTrue(custom.is_template(value["style"]))
+        value = definition(accent="{{ 'red' }}", blocks="{{ [] }}", url="{{ '/x' }}")
+        self.assertTrue(custom.is_template(value["blocks"]))
+        definition(blocks=[{"type": "tiles", "items": "{{ events | map(attribute='tile') | list }}"},
+                           {"type": "text", "text": "x", "color": "{{ 'red' }}", "visible": "{{ true }}"}])
 
     def test_rejections_name_the_problem(self):
         cases = {
-            "id": {"id": "Washer"}, "unsupported": {"colour": "red"}, "style": {"style": "chart"},
-            "accent": {"accent": "magenta"}, "symbol": {"symbol": "Washer Fill"}, "rows": {"rows": [{"label": "x"}] * 5},
-            "max_hours": {"max_hours": 12}, "min_update_seconds": {"min_update_seconds": 1},
-            "dismissal": {"dismissal": "later"}, "devices": {"devices": ["phone"]}, "title": {"title": ""},
+            "id": {"id": "Washer"}, "unsupported": {"colour": "red"}, "accent": {"accent": "magenta"},
+            "blocks": {"blocks": []}, "type": {"blocks": [{"type": "chart"}]},
+            "symbol": {"blocks": [{"type": "header", "symbol": "Washer Fill"}]},
+            "color": {"blocks": [{"type": "text", "text": "x", "color": "magenta"}]},
+            "items": {"blocks": [{"type": "rows", "items": [{"label": "x", "value": "y"}] * 7}]},
+            "columns": {"blocks": [{"type": "columns", "items": [{"type": "tiles", "items": "{{ [] }}"}]}]},
+            "url": {"url": "javascript:alert(1)"}, "action": {"actions": {"stop": {"action": "not a service"}}},
+            "set": {"actions": {"done": {"set": {"Bad Name": 1}}}}, "calendars": {"calendars": ["sensor.bins"]},
+            "compact": {"compact": {"top": {}}}, "max_hours": {"max_hours": 12},
+            "min_update_seconds": {"min_update_seconds": 1}, "dismissal": {"dismissal": "later"},
+            "devices": {"devices": ["phone"]}, "name": {"name": ""},
         }
         for word, change in cases.items():
             with self.subTest(word), self.assertRaises(contract.ContractError) as caught:
                 definition(**change)
             self.assertIn(word, str(caught.exception))
         with self.assertRaises(contract.ContractError):
-            custom.validate_definitions([{"id": "a", "active": True, "title": "A"}] * 2)
+            custom.validate_definitions([{"id": "a", "active": True, "blocks": [{"type": "divider"}]}] * 2)
+
+    def test_calendar_shorthand_becomes_an_entry(self):
+        value = definition(calendars=["calendar.bio", {"entity_id": "calendar.paper", "label": "Paper", "color": "green"}])
+        self.assertEqual(value["calendars"][0], {"entity_id": "calendar.bio"})
 
 
 class RenderTests(TestCase):
-    def render(self, values, rows=()):
-        return custom.build_content(definition(), {"title": "Washer", "style": "progress", **values}, list(rows), ZONE)
+    def test_progress_is_a_percentage_clamped_to_a_fraction(self):
+        for raw, expected in (("42.4", 0.424), (140, 1.0), (-5, 0.0)):
+            with self.subTest(raw):
+                self.assertEqual(render([{"type": "progress", "value": raw}]).content["blocks"][0]["value"], expected)
 
-    def test_percent_becomes_a_clamped_fraction(self):
-        self.assertEqual(self.render({"progress": "42.4"}).content["progress"], 0.42)
-        self.assertEqual(self.render({"progress": 140}).content["progress"], 1.0)
+    def test_a_block_with_a_missing_value_is_dropped_not_the_activity(self):
+        rendered = render([{"type": "header", "title": "Washer"}, {"type": "progress", "value": "unavailable"},
+                           {"type": "timer", "end": "soon"}, {"type": "text", "text": "unknown"}])
+        self.assertEqual([block["type"] for block in rendered.content["blocks"]], ["header"])
+        self.assertTrue(any("timer end" in warning for warning in rendered.warnings))
 
-    def test_missing_block_falls_back_to_standard(self):
-        rendered = self.render({"progress": "unavailable"})
-        self.assertEqual(rendered.content["style"], "standard")
-        self.assertNotIn("progress", rendered.content)
-        self.assertIn("style_progress_without_progress", rendered.warnings)
+    def test_invalid_values_are_dropped_and_warned(self):
+        rendered = render([{"type": "header", "title": "Washer", "symbol": "not a symbol", "color": "magenta",
+                            "subtitle": "unknown"}], accent="chartreuse", url="ftp://x")
+        header = rendered.content["blocks"][0]
+        self.assertEqual(header, {"type": "header", "title": "Washer"})
+        self.assertNotIn("accent", rendered.content)
+        self.assertNotIn("url", rendered.content)
+        self.assertEqual(len(rendered.warnings), 4)
 
-    def test_invalid_values_are_dropped_not_fatal(self):
-        rendered = self.render({"progress": 10, "symbol": "not a symbol", "accent": "magenta", "subtitle": "unknown"},
-                               rows=[{"label": "Spin", "value": "unavailable"}, {"label": "Temp", "value": "40 °C"}])
-        self.assertEqual(rendered.content["accent"], "blue")
-        self.assertNotIn("symbol", rendered.content)
-        self.assertNotIn("subtitle", rendered.content)
-        self.assertEqual(rendered.content["rows"], [{"label": "Temp", "value": "40 °C"}])
-        self.assertEqual(set(rendered.warnings), {"symbol", "accent"})
+    def test_items_render_from_lists_and_skip_bad_entries(self):
+        rendered = render([{"type": "rows", "items": [{"label": "Spin", "value": "unavailable"},
+                                                      {"label": "Temp", "value": "40 °C", "visible": False},
+                                                      {"label": "Water", "value": "12 l", "symbol": "drop"}]},
+                           {"type": "tiles", "items": "not a list"}])
+        self.assertEqual(rendered.content["blocks"], [{"type": "rows", "items": [
+            {"label": "Water", "value": "12 l", "symbol": "drop"}]}])
+        self.assertIn("blocks[1].items: items did not render to a list", rendered.warnings)
 
-    def test_text_is_trimmed_and_shortened(self):
-        rendered = self.render({"progress": 1, "title": "  A   very long title that goes past forty characters  "})
-        self.assertLessEqual(len(rendered.content["title"]), 40)
-        self.assertTrue(rendered.content["title"].endswith("…"))
-        self.assertEqual(self.render({"progress": 1, "title": ""}).content["title"], "Washing machine")
+    def test_hidden_blocks_and_duplicate_buttons_are_left_out(self):
+        rendered = render([{"type": "text", "text": "hidden", "visible": "false"},
+                           {"type": "buttons", "items": [{"id": "a", "label": "A"}]},
+                           {"type": "buttons", "items": [{"id": "a", "label": "Again"}, {"id": "b", "label": "B"}]}])
+        self.assertEqual(rendered.content["blocks"], [
+            {"type": "buttons", "items": [{"id": "a", "label": "A"}]},
+            {"type": "buttons", "items": [{"id": "b", "label": "B"}]}])
+
+    def test_text_is_trimmed_shortened_and_falls_back_to_the_name(self):
+        long = "  A   very long title that goes well past the sixty characters a header title may use  "
+        title = render([{"type": "header", "title": long}]).content["blocks"][0]["title"]
+        self.assertLessEqual(len(title), view.LIMITS["title"])
+        self.assertTrue(title.endswith("…"))
+        self.assertEqual(render([]).content["blocks"], [{"type": "header", "title": "Washing machine"}])
 
     def test_timer_accepts_iso_unix_and_local_times(self):
         for value in ("2026-12-20T15:30:00+00:00", 1797780600, "2026-12-20 16:30:00"):
             with self.subTest(value):
-                rendered = custom.build_content(definition(), {"title": "W", "style": "timer", "timer_end": value}, [], ZONE)
-                self.assertEqual(rendered.content["timer"], {"end": "2026-12-20T15:30:00Z", "counts_down": True})
-                self.assertEqual(rendered.content["style"], "timer")
+                block = render([{"type": "timer", "end": value, "up": "false"}]).content["blocks"][0]
+                self.assertEqual(block, {"type": "timer", "end": "2026-12-20T15:30:00Z"})
 
-    def test_rendered_content_is_a_valid_request(self):
-        parsed = contract.parse_custom_content(content())
-        self.assertEqual(contract.content_state(parsed)["payload"]["custom"]["progress"], 0.42)
+    def test_compact_shows_one_thing_in_priority_order(self):
+        rendered = render([{"type": "divider"}], compact={
+            "leading": {"symbol": "washer.fill", "text": "unknown"}, "trailing": {"progress": "50", "text": "Half"},
+            "minimal": {"timer": {"end": "2026-12-20T15:30:00Z"}}})
+        self.assertEqual(rendered.content["compact"], {"leading": {"symbol": "washer.fill"}, "trailing": {"text": "Half"},
+                                                       "minimal": {"timer": {"end": "2026-12-20T15:30:00Z"}}})
+
+    def test_blocks_that_do_not_fit_are_trimmed_from_the_end(self):
+        filler = {"type": "text", "text": "x" * 160}
+        blocks = [{"type": "header", "title": "Kept"}] + [
+            {"type": "columns", "items": [filler, filler, filler]} for _ in range(7)]
+        rendered = render(blocks)
+        self.assertEqual(rendered.content["blocks"][0]["title"], "Kept")
+        self.assertLess(len(rendered.content["blocks"]), len(blocks))
+        self.assertIn("blocks: the last block did not fit in 4 KB", rendered.warnings)
+
+    def test_rendered_content_is_a_valid_request_and_matches_the_schema(self):
+        parsed = contract.parse_content(content())
+        state = contract.content_state(parsed)
+        self.assertEqual(state["view"]["blocks"][1]["value"], 0.42)
+        schema = json.loads((fixtures._load.ROOT / "schemas/activity-view.v2.schema.json").read_text())
+        self.assertEqual(minischema.validate(state, {"$ref": "#/$defs/content_state", "$defs": schema["$defs"]}), [])
 
     def test_timer_drift_under_thirty_seconds_is_not_a_change(self):
-        a = {"title": "W", "timer": {"end": "2026-12-20T15:30:00Z", "counts_down": True}}
-        self.assertTrue(custom.same_content(a, {"title": "W", "timer": {"end": "2026-12-20T15:30:20Z", "counts_down": True}}))
-        self.assertFalse(custom.same_content(a, {"title": "W", "timer": {"end": "2026-12-20T15:31:00Z", "counts_down": True}}))
-        self.assertFalse(custom.same_content(a, {"title": "W"}))
+        def timer(end):
+            return {"template": "t", "blocks": [{"type": "timer", "end": end, "label": "Done"}]}
+        a = timer("2026-12-20T15:30:00Z")
+        self.assertTrue(custom.same_content(a, timer("2026-12-20T15:30:20Z")))
+        self.assertFalse(custom.same_content(a, timer("2026-12-20T15:31:00Z")))
+        self.assertFalse(custom.same_content(a, {"template": "t", "blocks": [{"type": "divider"}]}))
+
+
+class CalendarTests(TestCase):
+    calendars = [{"entity_id": "calendar.bio", "label": "Bio waste", "detail": "Brown bin", "symbol": "trash.fill",
+                  "color": "brown"}, {"entity_id": "calendar.paper"}]
+
+    def test_events_are_local_days_with_ready_made_tiles(self):
+        response = {
+            "calendar.bio": {"events": [{"summary": "Bio", "start": "2026-12-21", "end": "2026-12-22"},
+                                        {"summary": "Old", "start": "2026-12-19", "end": "2026-12-20"}]},
+            "calendar.paper": {"events": [{"summary": "Paper pickup", "start": "2026-12-20T23:30:00+00:00",
+                                           "end": "2026-12-21T00:30:00+00:00"}]},
+        }
+        events = custom.events_from_calendars(response, self.calendars, NOW, ZONE)
+        self.assertEqual([(event["label"], event["date"], event["days"], event["all_day"]) for event in events],
+                         [("Bio waste", "2026-12-21", 1, True), ("Paper pickup", "2026-12-21", 1, False)])
+        self.assertEqual(events[0]["tile"], {"title": "Bio waste", "subtitle": "Brown bin", "symbol": "trash.fill",
+                                             "color": "brown"})
+        self.assertEqual(events[1]["time"], "00:30", "a timed event is shown in Home Assistant's time zone")
+        tiles = render([{"type": "tiles", "items": [event["tile"] for event in events]}])
+        self.assertEqual(len(tiles.content["blocks"][0]["items"]), 2)
+
+    def test_bad_responses_give_no_events(self):
+        self.assertEqual(custom.events_from_calendars(None, self.calendars, NOW, ZONE), [])
+        self.assertEqual(custom.events_from_calendars({"calendar.bio": {"events": [{"start": "soon"}, "x"]}},
+                                                      self.calendars, NOW, ZONE), [])
+
+
+class PresetTests(TestCase):
+    inputs = {"bio_calendar": "calendar.bio", "paper_calendar": "calendar.paper", "state_entity": "sensor.printer",
+              "progress_entity": "sensor.printer_progress", "remaining_minutes_entity": "sensor.printer_left",
+              "pause_script": "script.pause", "resume_script": "script.resume", "valve_entity": "valve.garden",
+              "stop_script": "script.stop", "extend_script": "script.extend", "entity": "binary_sensor.washer"}
+
+    def test_every_preset_builds_a_valid_disabled_definition(self):
+        for item in presets.catalog():
+            with self.subTest(item["id"]):
+                self.assertNotIn("build", item)
+                built = presets.build(item["id"], self.inputs)
+                self.assertFalse(built["enabled"], "a new activity starts paused until it is saved on purpose")
+                built.update(id=item["id"], name=built["name"] or "Blank", active=built["active"] or "{{ false }}")
+                value = custom.validate_definition(built)
+                for block in value["blocks"]:
+                    if block["type"] == "buttons" and isinstance(block["items"], list):
+                        for button in block["items"]:
+                            self.assertIn(button["id"], value["actions"], "every preset button does something")
+
+    def test_waste_preset_reads_only_the_chosen_calendars(self):
+        built = presets.build("waste_collection", {"paper_calendar": "calendar.paper", "acknowledgement": "end"})
+        self.assertEqual([item["label"] for item in built["calendars"]], ["Paper"])
+        self.assertEqual(built["actions"], {"done": {"set": {"done": True}, "end": True}})
+        self.assertNotIn("actions", presets.build("waste_collection", {"bio_calendar": "calendar.bio",
+                                                                         "acknowledgement": "off"}))
+
+    def test_inputs_are_checked(self):
+        for preset, inputs in (("waste_collection", {}), ("waste_collection", {"bio_calendar": "sensor.bio"}),
+                               ("print_job", {}), ("watering", {"valve_entity": "valve.g", "stop_script": "switch.x"}),
+                               ("waste_collection", {"bio_calendar": "calendar.bio", "start": "25:00"})):
+            with self.subTest(inputs), self.assertRaises(contract.ContractError):
+                presets.build(preset, inputs)
+        with self.assertRaises(contract.ContractError):
+            presets.build("chart", {})
+
+    def test_an_old_waste_reminder_becomes_a_dashboard_activity(self):
+        legacy = {"enabled": True, "device_id": "d" * 32, "calendars": {"bio": "calendar.bio", "glass": "calendar.glass"},
+                  "start": "16:00", "end": "22:00", "ready_by": "06:30", "acknowledgement": "update"}
+        built = presets.from_legacy_waste(legacy, {"d" * 32: {}})
+        value = custom.validate_definition(built)
+        self.assertEqual((value["id"], value["enabled"], value["devices"]), ("waste", True, ["d" * 32]))
+        self.assertIn('"16:00"', value["active"])
+        self.assertEqual(presets.from_legacy_waste({**legacy, "device_id": "gone"}, {})["devices"], "all")
+        self.assertIsNone(presets.from_legacy_waste({"calendars": {}}, {}))
 
 
 class LifecycleTests(TestCase):
@@ -123,20 +262,23 @@ class LifecycleTests(TestCase):
 
     def test_all_means_phones_whose_app_can_draw_it(self):
         new = run(phone(self.engine))
-        run(phone(self.engine, types=None))  # An app from before custom activities.
+        run(phone(self.engine, layout=None))  # An app from before activities were made of blocks.
+        run(phone(self.engine, layout=1))
         status = self.reconcile(definition())
         self.assertEqual(list(status["devices"]), [new])
-        self.assertEqual(self.apns.pushes[-1]["attributes"]["kind"], "custom")
-        self.assertEqual(self.apns.pushes[-1]["content-state"]["payload"]["custom"]["template"], "washer")
+        start = self.apns.pushes[-1]
+        self.assertEqual(start["attributes"]["template"], "washer")
+        self.assertEqual(start["attributes"]["installationID"], self.engine.data["installation_id"])
+        self.assertEqual(start["content-state"]["view"]["template"], "washer")
 
     def test_an_old_app_named_explicitly_waits_until_it_updates(self):
-        old = run(phone(self.engine, types=None))
+        old = run(phone(self.engine, layout=1))
         status = self.reconcile(definition(devices=[old]))
         self.assertEqual(status["devices"][old], "not_supported_by_app")
         self.assertEqual(self.apns.pushes, [])
         run(self.engine.register_device(USER, device_id=old, name="Fixture phone", app_id="com.example.app",
                                         environment="development", os_version="18.2", activities_enabled=True,
-                                        activity_types=["waste", "custom"], custom_layout=1))
+                                        activity_types=["custom"], custom_layout=2))
         self.assertEqual([push["event"] for push in self.apns.pushes], ["start"])
 
     def test_updates_are_throttled_and_sent_when_due(self):
@@ -152,9 +294,20 @@ class LifecycleTests(TestCase):
         self.clock.advance(seconds=60)
         self.reconcile(defn, value=content(50))
         self.assertEqual(self.apns.pushes[-1]["event"], "update")
-        self.assertEqual(self.apns.pushes[-1]["content-state"]["payload"]["custom"]["progress"], 0.5)
+        self.assertEqual(self.apns.pushes[-1]["content-state"]["view"]["blocks"][1]["value"], 0.5)
         self.reconcile(defn, value=content(50))
         self.assertEqual(len(self.apns.pushes), 2, "unchanged content is not pushed again")
+
+    def test_a_button_press_skips_the_update_throttle(self):
+        device = run(phone(self.engine))
+        defn = definition(min_update_seconds=600)
+        key = self.reconcile(defn)["run"]
+        self.associate(device, key)
+        self.clock.advance(seconds=5)
+        self.runs["washer"]["urgent"] = True
+        self.reconcile(defn, value=content(50, status="Stopping"))
+        self.assertEqual(self.apns.pushes[-1]["event"], "update")
+        self.assertNotIn("urgent", self.runs["washer"])
 
     def test_inactive_ends_with_final_content_and_the_next_run_gets_a_new_key(self):
         device = run(phone(self.engine))
@@ -166,7 +319,7 @@ class LifecycleTests(TestCase):
         end = self.apns.pushes[-1]
         self.assertEqual(end["event"], "end")
         self.assertNotIn("dismissal-date", end)
-        self.assertEqual(end["content-state"]["payload"]["custom"]["status"], "Done")
+        self.assertEqual(end["content-state"]["view"]["blocks"][0]["status"], "Done")
         self.assertNotIn("washer", self.runs)
         self.clock.advance(minutes=5)
         second = self.reconcile(defn)["run"]
@@ -182,6 +335,19 @@ class LifecycleTests(TestCase):
         self.clock.advance(minutes=5)
         self.assertEqual(self.reconcile(defn, value=content(80))["devices"][device], "ended")
         self.assertEqual([push["event"] for push in self.apns.pushes], ["start"])
+
+    def test_a_run_ended_by_a_button_stays_ended_until_inactive(self):
+        device = run(phone(self.engine))
+        defn = definition()
+        key = self.reconcile(defn)["run"]
+        self.associate(device, key)
+        self.runs["washer"]["ended"] = True
+        run(custom.end_phones(self.engine, key, self.clock()))
+        self.assertEqual(self.reconcile(defn, value=content(80))["state"], "ended_early")
+        self.assertEqual([push["event"] for push in self.apns.pushes], ["start", "end"])
+        self.reconcile(defn, active=False)
+        self.assertEqual(len(self.apns.pushes), 2, "an ended run sends no second end")
+        self.assertNotIn("washer", self.runs)
 
     def test_unknown_state_keeps_the_run_and_starts_nothing(self):
         device = run(phone(self.engine))
@@ -209,48 +375,50 @@ class LifecycleTests(TestCase):
         self.assertEqual(record["deadline"], "2026-12-20T15:30:00Z")
         self.assertTrue(key.startswith("custom:washer:20261220T143000Z"))
 
-    def test_registry_with_custom_runs_matches_storage_schema(self):
-        import json
+    def test_only_a_shown_button_on_an_owned_open_activity_can_be_pressed(self):
+        device = run(phone(self.engine))
+        key = self.reconcile(definition())["run"]
+        lifecycle = self.engine.record(device, key)["lifecycle_id"]
+        record = self.engine.pressable(USER, device, lifecycle.lower())
+        self.assertIsNotNone(record)
+        self.assertTrue(self.engine.shows(record, "stop"))
+        self.assertFalse(self.engine.shows(record, "pause"))
+        with self.assertRaises(contract.ContractError):
+            self.engine.pressable("other-user", device, lifecycle)
+        self.reconcile(definition(), active=False)
+        self.assertFalse(self.engine.shows(self.engine.pressable(USER, device, lifecycle), "stop"))
+        self.assertIsNone(self.engine.pressable(USER, device, "0" * 36))
 
-        import minischema
+    def test_press_results_are_remembered_by_request_id(self):
+        state = custom.new_run(definition(), NOW)
+        for index in range(20):
+            custom.remember_press(state, f"request-{index}", {"status": "done"})
+        self.assertEqual(len(state["presses"]), custom.PRESS_MEMORY)
+        self.assertEqual(custom.earlier_press(state, "request-19"), {"status": "done"})
+        self.assertIsNone(custom.earlier_press(state, "request-0"))
+
+    def test_registry_with_runs_matches_storage_schema(self):
         from test_phase3_contract import schema
 
         device = run(phone(self.engine))
         self.associate(device, self.reconcile(definition())["run"])
+        self.runs["washer"]["vars"]["done"] = True
+        custom.remember_press(self.runs["washer"], "request-1", {"status": "done", "ended": False})
         self.assertEqual(minischema.validate(json.loads(json.dumps(self.engine.data)), schema("registry-storage.v1")), [])
 
 
-class ContractTests(TestCase):
-    def test_custom_examples_parse(self):
-        for name, raw in fixtures.custom_requests().items():
-            event = name.split("-")[-1].removesuffix(".json")
-            self.assertIsInstance(contract.parse_request(event, raw).content, contract.CustomContent)
-
-    def test_custom_requests_are_checked(self):
-        good = fixtures.custom_requests()["requests/custom-start.json"]
-        cases = [
-            {**good, "activity_key": "custom:dryer:20261220T140000Z"},
-            {**good, "content": {**good["content"], "style": "progress", "progress": None}},
-            {**good, "content": {**good["content"], "style": "list", "rows": []}},
-            {**good, "content": {**good["content"], "accent": "magenta"}},
-            {**good, "content": {**good["content"], "rows": [{"label": "a", "value": "b"}] * 5}},
-            {**good, "content": {**good["content"], "image": "https://example.org/x.png"}},
-            {**good, "content": {**good["content"], "progress": 42}},
-        ]
-        for raw in cases:
-            with self.assertRaises(contract.ContractError):
-                contract.parse_request("start", raw)
-
-    def test_old_registrations_gain_capabilities_on_load(self):
+class CapabilityTests(TestCase):
+    def test_old_registrations_are_sent_nothing(self):
         from harness import storage
 
-        loaded = storage.migrate(1, 1, {"installation_id": "0" * 32, "devices": {"d": {"user_id": "u"}},
-                                        "activities": {}, "waste": {}})
-        self.assertEqual(loaded["devices"]["d"]["capabilities"]["activity_types"], ["waste"])
+        loaded = storage.normalize({"installation_id": "0" * 32, "devices": {"d": {"user_id": "u"}}, "activities": {}})
+        self.assertEqual(loaded["devices"]["d"]["capabilities"], {"activity_types": [], "custom_layout": 0})
+        self.assertFalse(core.engine.supports(loaded["devices"]["d"]))
         self.assertEqual(loaded["custom"], {"runs": {}})
 
     def test_capabilities_keep_unknown_names_from_newer_apps(self):
-        caps = core.engine.capabilities(["custom", "waste", "chart"], 2)
-        self.assertEqual(caps, {"activity_types": ["chart", "custom", "waste"], "custom_layout": 2})
+        caps = core.engine.capabilities(["custom", "chart"], 3)
+        self.assertEqual(caps, {"activity_types": ["chart", "custom"], "custom_layout": 3})
+        self.assertTrue(core.engine.supports({"capabilities": caps}))
         with self.assertRaises(contract.ContractError):
             core.engine.capabilities("custom")

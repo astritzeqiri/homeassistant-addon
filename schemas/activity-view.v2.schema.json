@@ -1,0 +1,1059 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/home-live-activities/activity-view.v2.json",
+  "title": "Home Live Activities view, layout version 2",
+  "description": "A Live Activity built from layout blocks. Home Assistant composes it; the app draws any view without knowing what it is about. Generated from core/view.py by Tests/homeassistant/view_schema.py.",
+  "$ref": "#/$defs/view",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "color": {
+      "oneOf": [
+        {
+          "enum": [
+            "blue",
+            "teal",
+            "green",
+            "yellow",
+            "orange",
+            "red",
+            "pink",
+            "purple",
+            "indigo",
+            "gray",
+            "brown",
+            "black",
+            "white",
+            "primary",
+            "secondary"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      ]
+    },
+    "symbol": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+      "maxLength": 48,
+      "description": "SF Symbol name. The app draws a fallback for a name it does not have."
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "header"
+        },
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "style": {
+          "enum": [
+            "title",
+            "headline",
+            "body",
+            "caption"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "align": {
+          "enum": [
+            "leading",
+            "center",
+            "trailing"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "progress"
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        },
+        "style": {
+          "enum": [
+            "bar",
+            "ring"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ]
+    },
+    "timer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "timer"
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+        },
+        "start": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+        },
+        "up": {
+          "type": "boolean",
+          "description": "Count up from start instead of down to end"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      },
+      "required": [
+        "type",
+        "end"
+      ]
+    },
+    "rows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "rows"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "symbol": {
+                "$ref": "#/$defs/symbol"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "tiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tiles"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "symbol": {
+                "$ref": "#/$defs/symbol"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "subtitle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "buttons": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "buttons"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "symbol": {
+                "$ref": "#/$defs/symbol"
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              },
+              "style": {
+                "enum": [
+                  "normal",
+                  "prominent",
+                  "destructive"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "columns": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "columns"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/header"
+              },
+              {
+                "$ref": "#/$defs/text"
+              },
+              {
+                "$ref": "#/$defs/progress"
+              },
+              {
+                "$ref": "#/$defs/timer"
+              },
+              {
+                "$ref": "#/$defs/rows"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "divider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "divider"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "block": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/header"
+        },
+        {
+          "$ref": "#/$defs/text"
+        },
+        {
+          "$ref": "#/$defs/progress"
+        },
+        {
+          "$ref": "#/$defs/timer"
+        },
+        {
+          "$ref": "#/$defs/rows"
+        },
+        {
+          "$ref": "#/$defs/tiles"
+        },
+        {
+          "$ref": "#/$defs/buttons"
+        },
+        {
+          "$ref": "#/$defs/columns"
+        },
+        {
+          "$ref": "#/$defs/divider"
+        }
+      ]
+    },
+    "glance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exactly one of symbol, text, progress or timer",
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "timer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "end": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+            },
+            "start": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+            },
+            "up": {
+              "type": "boolean",
+              "description": "Count up from start instead of down to end"
+            }
+          },
+          "required": [
+            "end"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/color"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "symbol"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "progress"
+          ]
+        },
+        {
+          "required": [
+            "timer"
+          ]
+        }
+      ]
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/id"
+        },
+        "accent": {
+          "$ref": "#/$defs/color"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^(/(?!/)[^\\s]*|https://[^\\s/]+[^\\s]*|homeassistant://[^\\s]+)$",
+          "description": "Opened when the activity is tapped: a Home Assistant path, https:// or homeassistant:// link"
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        },
+        "compact": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "leading": {
+              "$ref": "#/$defs/glance"
+            },
+            "trailing": {
+              "$ref": "#/$defs/glance"
+            },
+            "minimal": {
+              "$ref": "#/$defs/glance"
+            }
+          }
+        }
+      },
+      "required": [
+        "template",
+        "blocks"
+      ]
+    },
+    "wire_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "wire_color": {
+      "oneOf": [
+        {
+          "enum": [
+            "blue",
+            "teal",
+            "green",
+            "yellow",
+            "orange",
+            "red",
+            "pink",
+            "purple",
+            "indigo",
+            "gray",
+            "brown",
+            "black",
+            "white",
+            "primary",
+            "secondary"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      ]
+    },
+    "wire_symbol": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+      "maxLength": 48,
+      "description": "SF Symbol name. The app draws a fallback for a name it does not have."
+    },
+    "wire_header": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "header"
+        },
+        "symbol": {
+          "$ref": "#/$defs/wire_symbol"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "subtitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "color": {
+          "$ref": "#/$defs/wire_color"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "wire_text": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "style": {
+          "enum": [
+            "title",
+            "headline",
+            "body",
+            "caption"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/wire_color"
+        },
+        "align": {
+          "enum": [
+            "leading",
+            "center",
+            "trailing"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    },
+    "wire_progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "progress"
+        },
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "color": {
+          "$ref": "#/$defs/wire_color"
+        },
+        "style": {
+          "enum": [
+            "bar",
+            "ring"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ]
+    },
+    "wire_timer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "timer"
+        },
+        "end": {
+          "type": "number",
+          "description": "Seconds since 2001-01-01T00:00:00Z"
+        },
+        "start": {
+          "type": "number",
+          "description": "Seconds since 2001-01-01T00:00:00Z"
+        },
+        "up": {
+          "type": "boolean",
+          "description": "Count up from start instead of down to end"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "color": {
+          "$ref": "#/$defs/wire_color"
+        }
+      },
+      "required": [
+        "type",
+        "end"
+      ]
+    },
+    "wire_rows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "rows"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "symbol": {
+                "$ref": "#/$defs/wire_symbol"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "color": {
+                "$ref": "#/$defs/wire_color"
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "wire_tiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tiles"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "symbol": {
+                "$ref": "#/$defs/wire_symbol"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "subtitle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "color": {
+                "$ref": "#/$defs/wire_color"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "wire_buttons": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "buttons"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/wire_id"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "symbol": {
+                "$ref": "#/$defs/wire_symbol"
+              },
+              "color": {
+                "$ref": "#/$defs/wire_color"
+              },
+              "style": {
+                "enum": [
+                  "normal",
+                  "prominent",
+                  "destructive"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "wire_columns": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "columns"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/wire_header"
+              },
+              {
+                "$ref": "#/$defs/wire_text"
+              },
+              {
+                "$ref": "#/$defs/wire_progress"
+              },
+              {
+                "$ref": "#/$defs/wire_timer"
+              },
+              {
+                "$ref": "#/$defs/wire_rows"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ]
+    },
+    "wire_divider": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "divider"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "wire_block": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/wire_header"
+        },
+        {
+          "$ref": "#/$defs/wire_text"
+        },
+        {
+          "$ref": "#/$defs/wire_progress"
+        },
+        {
+          "$ref": "#/$defs/wire_timer"
+        },
+        {
+          "$ref": "#/$defs/wire_rows"
+        },
+        {
+          "$ref": "#/$defs/wire_tiles"
+        },
+        {
+          "$ref": "#/$defs/wire_buttons"
+        },
+        {
+          "$ref": "#/$defs/wire_columns"
+        },
+        {
+          "$ref": "#/$defs/wire_divider"
+        }
+      ]
+    },
+    "wire_glance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Exactly one of symbol, text, progress or timer",
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/wire_symbol"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "timer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "end": {
+              "type": "number",
+              "description": "Seconds since 2001-01-01T00:00:00Z"
+            },
+            "start": {
+              "type": "number",
+              "description": "Seconds since 2001-01-01T00:00:00Z"
+            },
+            "up": {
+              "type": "boolean",
+              "description": "Count up from start instead of down to end"
+            }
+          },
+          "required": [
+            "end"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/wire_color"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "symbol"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "progress"
+          ]
+        },
+        {
+          "required": [
+            "timer"
+          ]
+        }
+      ]
+    },
+    "wire_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/wire_id"
+        },
+        "accent": {
+          "$ref": "#/$defs/wire_color"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^(/(?!/)[^\\s]*|https://[^\\s/]+[^\\s]*|homeassistant://[^\\s]+)$",
+          "description": "Opened when the activity is tapped: a Home Assistant path, https:// or homeassistant:// link"
+        },
+        "blocks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/wire_block"
+          }
+        },
+        "compact": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "leading": {
+              "$ref": "#/$defs/wire_glance"
+            },
+            "trailing": {
+              "$ref": "#/$defs/wire_glance"
+            },
+            "minimal": {
+              "$ref": "#/$defs/wire_glance"
+            }
+          }
+        }
+      },
+      "required": [
+        "template",
+        "blocks"
+      ]
+    },
+    "content_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "view": {
+          "$ref": "#/$defs/wire_view"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "view"
+      ],
+      "description": "Swift HomeActivity.ContentState"
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lifecycleID": {
+          "type": "string",
+          "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+        },
+        "template": {
+          "$ref": "#/$defs/id"
+        },
+        "installationID": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "The Home Assistant that started the activity, for button presses"
+        },
+        "isDemo": {
+          "const": false
+        }
+      },
+      "required": [
+        "lifecycleID",
+        "template",
+        "isDemo"
+      ],
+      "description": "Swift HomeActivity attributes"
+    }
+  }
+}

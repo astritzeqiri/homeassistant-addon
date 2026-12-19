@@ -1,14 +1,13 @@
 """Build the published example payloads from the real contract and provider code.
 
 ``python3 Tests/homeassistant/fixtures.py --write`` regenerates ``examples/``.
-``test_phase3_schemas`` checks the committed files are byte-identical to this output,
+``test_phase3_contract`` checks the committed files are byte-identical to this output,
 and the iOS tests decode the APNs examples with the Swift models.
 All values are placeholders: the token is not a device token and the IDs are fixed.
 """
 
 import json
 import sys
-from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,84 +26,70 @@ SENT_AT = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc)  # 15:00 in Europe/
 DEADLINE = datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc)  # 23:00 in Europe/Ljubljana
 
 
-def requests():
-    base = {"schema_version": 1, "device_id": DEVICE, "activity_key": "waste:2026-12-21", "activity_type": "waste"}
-    content = {"collection_date": "2026-12-21", "ready_by_local_time": "06:00", "time_zone": "Europe/Ljubljana",
-               "items": [{"kind": "bio"}, {"kind": "paper"}], "packaging": "bin", "prepared": False}
-    return {
-        "requests/waste-start.json": {**base, "request_id": "waste-start-2026-12-21", "deadline": "2026-12-20T22:00:00Z",
-                                      "content": content},
-        "requests/waste-update.json": {**base, "request_id": "waste-update-1", "issued_at": "2026-12-20T16:30:00Z",
-                                       "content": {**content, "items": [{"kind": "bio"}, {"kind": "paper"}, {"kind": "packaging"}]}},
-        "requests/waste-end.json": {**base, "request_id": "waste-end-2026-12-21", "dismissal": "immediate"},
-    }
-
-
+INSTALLATION = "a" * 32
 CUSTOM_KEY = "custom:washer:20261220T140000Z"
 
 
-def custom_requests():
-    """A washing machine defined in configuration.yaml, as the template runner sends it."""
-    base = {"schema_version": 1, "device_id": DEVICE, "activity_key": CUSTOM_KEY, "activity_type": "custom"}
-    content = {"template": "washer", "style": "progress", "title": "Washing machine", "subtitle": "Cotton 40°",
-               "symbol": "washer.fill", "accent": "teal", "status": "Washing", "progress": 0.35,
-               "timer": {"end": "2026-12-20T15:10:00Z", "counts_down": True},
-               "rows": [{"label": "Spin", "value": "1200 rpm"}]}
-    done = {"template": "washer", "style": "standard", "title": "Washing machine", "subtitle": "Ready to unload",
-            "symbol": "checkmark.circle.fill", "accent": "green", "status": "Done"}
+def washer(progress, status, *, remaining="2026-12-20T15:10:00Z"):
+    """A washing machine, as a definition in Home Assistant renders it."""
     return {
-        "requests/custom-start.json": {**base, "issued_at": "2026-12-20T14:00:00Z", "deadline": "2026-12-20T22:00:00Z",
-                                       "content": content},
-        "requests/custom-update.json": {**base, "issued_at": "2026-12-20T14:40:00Z",
-                                        "content": {**content, "progress": 0.8, "status": "Spinning"}},
-        "requests/custom-end.json": {**base, "issued_at": "2026-12-20T15:10:00Z", "dismissal": "default",
-                                     "content": done},
+        "template": "washer", "accent": "teal", "url": "/lovelace/laundry",
+        "blocks": [
+            {"type": "header", "symbol": "washer.fill", "title": "Washing machine", "subtitle": "Cotton 40°",
+             "status": status},
+            {"type": "progress", "value": progress, "text": f"{round(progress * 100)}%"},
+            {"type": "columns", "items": [
+                {"type": "timer", "end": remaining, "label": "Done in"},
+                {"type": "rows", "items": [{"symbol": "tornado", "label": "Spin", "value": "1200 rpm"}]},
+            ]},
+            {"type": "buttons", "items": [
+                {"id": "pause", "label": "Pause", "symbol": "pause.fill"},
+                {"id": "stop", "label": "Stop", "symbol": "stop.fill", "style": "destructive"},
+            ]},
+        ],
+        "compact": {"leading": {"symbol": "washer.fill", "color": "teal"}, "trailing": {"timer": {"end": remaining}},
+                    "minimal": {"progress": progress}},
     }
 
 
-def custom_envelopes():
-    reqs = custom_requests()
+def requests():
+    base = {"schema_version": 2, "device_id": DEVICE, "activity_key": CUSTOM_KEY, "activity_type": "custom"}
+    done = {"template": "washer", "accent": "green", "blocks": [
+        {"type": "header", "symbol": "checkmark.circle.fill", "title": "Washing machine", "subtitle": "Ready to unload",
+         "status": "Done", "color": "green"}]}
+    return {
+        "requests/custom-start.json": {**base, "request_id": "washer-start-1", "issued_at": "2026-12-20T14:00:00Z",
+                                       "deadline": "2026-12-20T22:00:00Z", "content": washer(0.35, "Washing")},
+        "requests/custom-update.json": {**base, "request_id": "washer-update-1", "issued_at": "2026-12-20T14:40:00Z",
+                                        "content": washer(0.8, "Spinning")},
+        "requests/custom-end.json": {**base, "request_id": "washer-end-1", "issued_at": "2026-12-20T15:10:00Z",
+                                     "dismissal": "default", "content": done},
+    }
+
+
+def envelopes():
+    reqs = requests()
     start, update, end = (contract.parse_request(event, reqs[f"requests/custom-{event}.json"])
                           for event in ("start", "update", "end"))
     common = dict(dispatch_id=DISPATCH, environment="development", token=TOKEN, sent_at=SENT_AT)
     return {
         "start": contract.provider_envelope(**common, token_kind="push_to_start", event="start",
                                             state=contract.content_state(start.content),
-                                            attrs=contract.attributes(LIFECYCLE, "custom"), expires_at=DEADLINE,
-                                            stale_at=DEADLINE, alert=contract.default_alert(start.content),
-                                            input_push_token=True),
+                                            attrs=contract.attributes(LIFECYCLE, "washer", INSTALLATION),
+                                            expires_at=DEADLINE, stale_at=DEADLINE,
+                                            alert=contract.default_alert(start.content), input_push_token=True),
         "update": contract.provider_envelope(**common, token_kind="update", event="update",
                                              state=contract.content_state(update.content), expires_at=DEADLINE,
                                              stale_at=DEADLINE),
         "end": contract.provider_envelope(**common, token_kind="update", event="end",
-                                          state=contract.content_state(end.content), expires_at=DEADLINE),
-    }
-
-
-def envelopes():
-    reqs = requests()
-    start = contract.parse_request("start", reqs["requests/waste-start.json"])
-    update = contract.parse_request("update", reqs["requests/waste-update.json"])
-    actionable = replace(update.content, acknowledgement_installation_id="a" * 32)
-    attrs = contract.attributes(LIFECYCLE, "waste")
-    common = dict(dispatch_id=DISPATCH, environment="development", token=TOKEN, sent_at=SENT_AT)
-    return {
-        "start": contract.provider_envelope(**common, token_kind="push_to_start", event="start",
-                                            state=contract.content_state(start.content), attrs=attrs,
-                                            expires_at=DEADLINE, stale_at=DEADLINE,
-                                            alert=contract.default_alert(start.content), input_push_token=True),
-        "update": contract.provider_envelope(**common, token_kind="update", event="update",
-                                             state=contract.content_state(actionable), expires_at=DEADLINE,
-                                             stale_at=DEADLINE),
-        "end": contract.provider_envelope(**common, token_kind="update", event="end",
-                                          state=contract.content_state(update.content), expires_at=DEADLINE,
+                                          state=contract.content_state(end.content), expires_at=DEADLINE,
                                           dismiss_at=DEADLINE),
     }
 
 
 def build():
-    files = {**requests(), **custom_requests()}
-    for name, built in (("waste", envelopes()), ("custom", custom_envelopes())):
+    files = requests()
+    for name, built in (("custom", envelopes()),):
         for event, envelope in built.items():
             apns.validate_envelope(envelope, environment="development", now=SENT_AT.timestamp())
             files[f"provider/{name}-{event}.json"] = envelope

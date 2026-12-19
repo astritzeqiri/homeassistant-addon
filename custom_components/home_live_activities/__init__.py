@@ -39,7 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register authenticated WebSocket commands and keep the YAML activities."""
     hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
-                    associate_activity, device_status, remove_device, configure_waste, waste_status, acknowledge_waste):
+                    associate_activity, device_status, remove_device, press_button):
         websocket_api.async_register_command(hass, command)
     await dashboard.async_setup(hass)
     return True
@@ -188,7 +188,7 @@ def consume_endpoint_proof(
         probatio.Required("environment"): probatio.In(contract.ENVIRONMENTS),
         probatio.Required("os_version"): probatio.All(str, probatio.Length(min=1, max=16)),
         probatio.Required("activities_enabled"): bool,
-        # Older apps omit these and are treated as supporting waste only.
+        # Older apps omit these and are sent nothing.
         probatio.Optional("activity_types"): [probatio.All(str, probatio.Length(min=1, max=32))],
         probatio.Optional("custom_layout"): probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=1000)),
     }
@@ -269,8 +269,6 @@ async def device_status(hass: HomeAssistant, connection: websocket_api.ActiveCon
     except ContractError as err:
         _error(connection, msg, err)
         return
-    if result["waste_recipient"]:
-        result["waste"] = runtime.waste_status
     result["custom"] = runtime.custom.for_device(msg["device_id"])
     connection.send_result(msg["id"], result)
 
@@ -293,59 +291,29 @@ async def remove_device(hass: HomeAssistant, connection: websocket_api.ActiveCon
 
 
 @websocket_api.websocket_command(
-    {probatio.Required("type"): f"{DOMAIN}/waste/configure", probatio.Required("config"): dict}
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-async def configure_waste(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Admin: choose the recipient phone, sources, kinds and window, then reconcile."""
-    if not (runtime := _runtime(hass, connection, msg)):
-        return
-    try:
-        result = await runtime.configure_waste(msg["config"])
-    except ContractError as err:
-        _error(connection, msg, err)
-        return
-    connection.send_result(msg["id"], result)
-
-
-@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/waste/status"})
-@websocket_api.require_admin
-@websocket_api.async_response
-async def waste_status(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Admin: current waste configuration and the last schedule decision."""
-    if not (runtime := _runtime(hass, connection, msg)):
-        return
-    connection.send_result(msg["id"], {"config": runtime.engine.data["waste"], "status": runtime.waste_status})
-
-
-@websocket_api.websocket_command(
     {
-        probatio.Required("type"): f"{DOMAIN}/waste/acknowledge",
+        probatio.Required("type"): f"{DOMAIN}/activity/press",
         probatio.Required("device_id"): DEVICE,
-        probatio.Required("installation_id"): DEVICE,
         probatio.Required("lifecycle_id"): probatio.All(str, probatio.Length(min=36, max=36)),
-        probatio.Required("items"): probatio.All([probatio.In(contract.WASTE_KINDS)],
-                                                 probatio.Length(min=1, max=len(contract.WASTE_KINDS))),
-        probatio.Required("commit"): bool,
+        probatio.Required("button_id"): probatio.All(str, probatio.Match(r"^[a-z][a-z0-9_]{0,31}$")),
+        probatio.Required("request_id"): probatio.All(str, probatio.Match(r"^[A-Za-z0-9._:-]{8,80}$")),
     }
 )
 @websocket_api.async_response
-async def acknowledge_waste(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Check or acknowledge this activity's displayed bins as the bound owner."""
+async def press_button(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Run the action of a button that this owned phone's activity currently shows.
+
+    The action is the one the administrator defined for the activity. A request
+    ID is run once, so the phone can safely retry after an uncertain answer.
+    """
     if not (runtime := _runtime(hass, connection, msg)):
         return
     try:
-        operation = runtime.acknowledge_waste(
-            connection.user.id, msg["device_id"], msg["installation_id"], msg["lifecycle_id"], msg["items"],
-            commit=msg["commit"],
-        )
-        if msg["commit"]:
-            # A disconnected client can check the stored result on its next tap.
-            task = runtime.entry.async_create_task(hass, operation, "home_live_activities save waste acknowledgement")
-            result = await asyncio.shield(task)
-        else:
-            result = await operation
+        # A dropped connection must not cancel an action halfway; the retry finds its result.
+        task = runtime.entry.async_create_task(hass, runtime.custom.press(
+            connection.user.id, msg["device_id"], msg["lifecycle_id"], msg["button_id"], msg["request_id"]),
+            "home_live_activities button")
+        result = await asyncio.shield(task)
     except ContractError as err:
         _error(connection, msg, err)
         return

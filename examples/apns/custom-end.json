@@ -2,19 +2,23 @@
   "body": {
     "aps": {
       "content-state": {
-        "payload": {
-          "custom": {
-            "accent": "green",
-            "status": "Done",
-            "style": "standard",
-            "subtitle": "Ready to unload",
-            "symbol": "checkmark.circle.fill",
-            "template": "washer",
-            "title": "Washing machine"
-          }
-        },
-        "schemaVersion": 1
+        "schemaVersion": 2,
+        "view": {
+          "accent": "green",
+          "blocks": [
+            {
+              "color": "green",
+              "status": "Done",
+              "subtitle": "Ready to unload",
+              "symbol": "checkmark.circle.fill",
+              "title": "Washing machine",
+              "type": "header"
+            }
+          ],
+          "template": "washer"
+        }
       },
+      "dismissal-date": 1797804000,
       "event": "end",
       "timestamp": 1797775200
     }

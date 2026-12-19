@@ -90,12 +90,11 @@ actor HAClient {
         }
     }
 
-    func updateProfile(_ profileID: UUID, preferredRole: HAAddressRole? = nil, mappings: HAMappings? = nil) throws -> HAProfile {
+    func updateProfile(_ profileID: UUID, preferredRole: HAAddressRole? = nil) throws -> HAProfile {
         guard var record = try readRecords().first(where: { $0.profile.id == profileID }) else { throw HAError.notFound }
         if let preferredRole, record.profile.endpoints.contains(where: { $0.role == preferredRole }) {
             record.profile.preferredRole = preferredRole
         }
-        if let mappings { record.profile.mappings = mappings }
         try saveRecord(record)
         return record.profile
     }

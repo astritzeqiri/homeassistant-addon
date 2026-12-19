@@ -8,7 +8,7 @@ struct HomeAssistantAddonApp: App {
     @State private var remote: RemoteActivities
     @State private var tab = Tab.servers
     @State private var demoRoute: DemoRoute?
-    @State private var wasteSchedule: HAProfile?
+    @Environment(\.openURL) private var openURL
 
     init() {
         let remote = RemoteActivities.shared
@@ -27,20 +27,20 @@ struct HomeAssistantAddonApp: App {
                     .tag(Tab.demo)
             }
             .environment(remote)
-            .sheet(item: $wasteSchedule) { profile in
-                WasteScheduleView(profile: profile)
-            }
             .task { await remote.run() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await remote.reconcile() } }
             }
             .onOpenURL { url in
-                if url.scheme == "home-live", url.host == "waste" || url.host == "custom" {
+                if url.scheme == "home-live", url.host == "open" {
                     tab = .servers
-                    if url.host == "waste", url.pathComponents.count == 2 {
-                        Task {
-                            await home.reload()
-                            wasteSchedule = remote.profile(forInstallation: url.lastPathComponent)
+                    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    let installation = query.first { $0.name == "installation" }?.value
+                    let link = query.first { $0.name == "url" }?.value
+                    Task {
+                        await home.reload()
+                        if let destination = remote.destination(installation: installation, link: link) {
+                            openURL(destination)
                         }
                     }
                     return

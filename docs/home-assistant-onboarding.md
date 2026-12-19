@@ -6,7 +6,7 @@
 2. Build the `HomeAssistantAddon` scheme. The team and push entitlement are configured in [project.yml](../project.yml).
 3. Open **Servers → Add server** on the iPhone. Enter or discover the address, select its role, and confirm the exact origin. Complete sign-in on Home Assistant’s page and enter MFA if enabled. The app derives its OAuth client ID and callback from the selected HTTPS address. A successful connection lists the Core version and time zone. **Test connection** rechecks the verified route. [Home Assistant authentication](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id)
 
-If you signed in with an earlier development build that used a hosted callback, sign in again from the saved server. Its mappings and device registration stay in place.
+If you signed in with an earlier development build that used a hosted callback, sign in again from the saved server. Its device registration stays in place.
 
 Home Assistant can return full URLs or the paths `/auth/authorize` and `/auth/token` in its OAuth discovery response. The app uses the confirmed HTTPS server for both. If the response gives full URLs for a different host, check **Settings → System → Network** and your reverse proxy against the address you entered. [Home Assistant OAuth discovery troubleshooting](https://www.home-assistant.io/integrations/mcp_server/#symptom-oauth-discovery-fails-or-authorization-server-metadata-is-rejected)
 
@@ -14,7 +14,7 @@ When running in Simulator, use Xcode's normal ad hoc signing for the app. A comp
 
 ## Add a second address
 
-Follow the [integration installation guide](../README.md#install-the-home-assistant-integration) on an approved test instance. The first address works with stock HA Core. The integration provides second-address verification and the remote Live Activity registry described in [Remote waste Live Activity](remote-live-activities.md). Pushes stay off until its provider options are set. It can be removed through **Devices & services**, followed by removing its directory and restarting when uninstalling the code. [HA integration architecture](https://contributors.home-assistant.io/core/integrations/concepts/), [HA config entries](https://contributors.home-assistant.io/core/integrations/config-entries/)
+Follow the [integration installation guide](../README.md#install-the-home-assistant-integration) on an approved test instance. The first address works with stock HA Core. The integration provides second-address verification and the remote Live Activity registry described in [Remote Live Activities](remote-live-activities.md). Pushes stay off until its provider options are set. It can be removed through **Devices & services**, followed by removing its directory and restarting when uninstalling the code. [HA integration architecture](https://contributors.home-assistant.io/core/integrations/concepts/), [HA config entries](https://contributors.home-assistant.io/core/integrations/config-entries/)
 
 From the server details, choose the second address and sign in independently as the same HA user while both addresses are reachable. The app creates a short-lived proof using the established address and consumes it on the candidate address. The candidate receives only the proof ID and its own OAuth token. Selecting **Preferred address** changes which verified origin is tried first. Automatic fallback on connection failure uses the other origin's own saved session. Disconnected or revoked endpoints can be signed into again from the server details.
 
@@ -34,9 +34,9 @@ Use the **HomeAssistant Live Activities** App Store Connect record for bundle ID
 
 3. Once Apple processes the build, add it to the internal tester group. The app declares `ITSAppUsesNonExemptEncryption = NO` because it uses only standard HTTPS/TLS, so no export-compliance question appears. TestFlight builds use the production APNs environment, so the provider needs the production setting for them.
 
-## Configure sources and sign out
+## Design activities and sign out
 
-Open **Entity and waste mappings** to choose calendars by waste type or a pickup sensor. The sensor defaults to the `pickups` attribute and the keys `bio`, `residual`, `paper`, and `packaging`; these can be adjusted. **Check upcoming collections** reads the sensor or queries 31 calendar days through `calendar.get_events`, interpreted in HA's time zone. Printer and irrigation selections include state, timing, and optional script references. Script references are saved for a later phase; this screen reads HA state and calendar data. [Calendar action](https://www.home-assistant.io/actions/calendar.get_events/), [REST response data](https://contributors.home-assistant.io/core/internals/rest-api/), [WebSocket subscriptions](https://contributors.home-assistant.io/core/internals/websocket-api/#subscribe-to-entities)
+Activities are designed in Home Assistant, not in the app: open **Live Activities** in the HA sidebar as an administrator. See [custom-activities.md](custom-activities.md).
 
 Use **Sign out** to remove the server profile and request refresh-token revocation at each issuing origin. If revocation cannot be confirmed, revoke the remaining session in your HA user profile. Credentials are held in app-only, device-bound Keychain storage. The optional QR shortcut is deferred. [HA token revocation](https://contributors.home-assistant.io/core/internals/auth-api/#revoke-a-token)
 

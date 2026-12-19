@@ -1,4 +1,4 @@
-"""YAML and dashboard activities through HA Core, the integration and the provider.
+"""YAML and dashboard activities, and their buttons, through HA Core, the integration and the provider.
 
 Runs inside a disposable Home Assistant Core container with networking disabled,
 with the fixture APNs transport, which never contacts Apple:
@@ -7,6 +7,7 @@ with the fixture APNs transport, which never contacts Apple:
         ghcr.io/home-assistant/home-assistant:2026.11.0 /repo/Tests/homeassistant/run_custom_smoke.py
 
 It takes about 25 seconds because it waits out the real update throttle twice.
+The app is a generic renderer: everything it shows here is designed in the definitions below.
 """
 
 import asyncio
@@ -27,22 +28,49 @@ from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 
 OLD_P2S = "ef" * 32
 WASHER = """
+input_boolean:
+  washer_paused:
 home_live_activities:
   activities:
     - id: washer
       name: Washing machine
       enabled: {enabled}
       active: "{{{{ is_state('sensor.washer', 'running') }}}}"
-      title: Washing machine
-      subtitle: "{{{{ state_attr('sensor.washer', 'program') }}}}"
-      style: progress
-      progress: "{{{{ states('sensor.washer_progress') }}}}"
-      symbol: washer.fill
       accent: {accent}
-      status: "{{{{ 'Spinning' if states('sensor.washer_progress') | int(0) > 70 else 'Washing' }}}}"
-      rows:
-        - label: Spin
-          value: "{{{{ states('sensor.washer_spin') }}}} rpm"
+      url: /lovelace/laundry
+      blocks:
+        - type: header
+          symbol: washer.fill
+          title: Washing machine
+          subtitle: "{{{{ state_attr('sensor.washer', 'program') }}}}"
+          status: "{{{{ 'Paused' if run.get('paused') else ('Spinning' if states('sensor.washer_progress') | int(0) > 70 else 'Washing') }}}}"
+        - type: progress
+          value: "{{{{ states('sensor.washer_progress') }}}}"
+        - type: rows
+          items:
+            - label: Spin
+              value: "{{{{ states('sensor.washer_spin') }}}} rpm"
+        - type: buttons
+          items:
+            - id: pause
+              label: Pause
+              symbol: pause.fill
+              visible: "{{{{ not run.get('paused') }}}}"
+            - id: stop
+              label: Stop
+              style: destructive
+      compact:
+        trailing:
+          progress: "{{{{ states('sensor.washer_progress') }}}}"
+      actions:
+        pause:
+          action: input_boolean.turn_on
+          data:
+            entity_id: input_boolean.washer_paused
+          set:
+            paused: true
+        stop:
+          end: true
       min_update_seconds: 10
       dismissal: default
 """
@@ -52,6 +80,16 @@ def yaml_config(enabled=True, accent="teal"):
     import yaml
 
     return yaml.safe_load(WASHER.format(enabled=str(enabled).lower(), accent=accent))
+
+
+def view(request):
+    return request["body"]["aps"]["content-state"]["view"]
+
+
+async def wait_for(events, count):
+    async with asyncio.timeout(5):
+        while len(events()) < count:
+            await asyncio.sleep(0.05)
 
 
 async def test_core(config_path: Path):
@@ -77,8 +115,10 @@ async def test_core(config_path: Path):
 
         admin = await hass.auth.async_create_user("Fixture admin", group_ids=[GROUP_ID_ADMIN])
         owner = await hass.auth.async_create_user("Phone owner", group_ids=[GROUP_ID_USER])
+        other = await hass.auth.async_create_user("Other person", group_ids=[GROUP_ID_USER])
         access = hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(owner, CLIENT_ID))
         admin_access = hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(admin, CLIENT_ID))
+        other_access = hass.auth.async_create_access_token(await hass.auth.async_create_refresh_token(other, CLIENT_ID))
         assert admin.is_admin
 
         hass.states.async_set("sensor.washer", "idle", {"program": "Cotton 40°"})
@@ -87,13 +127,14 @@ async def test_core(config_path: Path):
 
         async with ClientSession() as client:
             phone = await Socket.open(client, access)
+            stranger = await Socket.open(client, other_access)
             common = dict(app_id="com.example.homeassistantaddon", environment="development", os_version="18.2",
                           activities_enabled=True)
-            new = (await phone("device/register", name="New iPhone", activity_types=["waste", "custom"],
+            new = (await phone("device/register", name="New iPhone", activity_types=["custom"],
+                               custom_layout=2, **common))["result"]
+            old = (await phone("device/register", name="Old iPhone", activity_types=["custom"],
                                custom_layout=1, **common))["result"]
-            old = (await phone("device/register", name="Old iPhone", **common))["result"]
-            assert new["capabilities"]["activity_types"] == ["custom", "waste"]
-            assert old["capabilities"]["activity_types"] == ["waste"]
+            assert new["capabilities"] == {"activity_types": ["custom"], "custom_layout": 2}
             await phone("device/push_to_start_token", device_id=new["device_id"], token=P2S)
             await phone("device/push_to_start_token", device_id=old["device_id"], token=OLD_P2S)
             await hass.async_block_till_done()
@@ -104,15 +145,19 @@ async def test_core(config_path: Path):
             assert events() == [], "progress alone does not start it"
             hass.states.async_set("sensor.washer", "running", {"program": "Cotton 40°"})
             await hass.async_block_till_done()
+            await wait_for(events, 1)
             assert events() == ["start"], events()
             start = transport.requests[0]
-            assert start["url"].endswith(P2S), "only the phone whose app can draw it"
+            assert start["url"].endswith(P2S), "only the phone whose app can draw layout 2"
             aps = start["body"]["aps"]
-            assert aps["attributes"]["kind"] == "custom"
-            washer = aps["content-state"]["payload"]["custom"]
-            assert (washer["style"], washer["progress"], washer["subtitle"], washer["status"]) == \
-                ("progress", 0.35, "Cotton 40°", "Washing"), washer
-            assert washer["rows"] == [{"label": "Spin", "value": "1200 rpm"}]
+            assert aps["attributes"]["template"] == "washer"
+            washer = view(start)
+            assert [block["type"] for block in washer["blocks"]] == ["header", "progress", "rows", "buttons"]
+            header, progress, rows, buttons = washer["blocks"]
+            assert (header["subtitle"], header["status"], progress["value"]) == ("Cotton 40°", "Washing", 0.35), washer
+            assert rows["items"] == [{"label": "Spin", "value": "1200 rpm"}]
+            assert [item["id"] for item in buttons["items"]] == ["pause", "stop"]
+            assert washer["compact"] == {"trailing": {"progress": 0.35}} and washer["url"] == "/lovelace/laundry"
             lifecycle = aps["attributes"]["lifecycleID"]
             await phone("activity/associate", device_id=new["device_id"], lifecycle_id=lifecycle,
                         activitykit_id="fixture-activity", token=UPDATE, state="active")
@@ -134,11 +179,28 @@ async def test_core(config_path: Path):
             assert events() == ["start", "update"], events()
             update = transport.requests[1]
             assert update["url"].endswith(UPDATE)
-            assert update["body"]["aps"]["content-state"]["payload"]["custom"]["status"] == "Spinning"
+            assert view(update)["blocks"][0]["status"] == "Spinning"
+
+            # Buttons: the phone says which one was pressed; Home Assistant runs what the definition says.
+            press = dict(device_id=new["device_id"], lifecycle_id=lifecycle, button_id="pause", request_id="press-0001")
+            assert not (await stranger("activity/press", **press))["success"], "only the phone's owner"
+            assert (await phone("activity/press", **{**press, "button_id": "nope"}))["result"] == {"status": "unsupported"}
+            pressed = (await phone("activity/press", **press))["result"]
+            assert pressed == {"status": "done", "ended": False}, pressed
+            assert hass.states.get("input_boolean.washer_paused").state == "on"
+            assert (await phone("activity/press", **press))["result"] == pressed, "a retried request runs once"
+            await hass.async_block_till_done()
+            await wait_for(events, 3)
+            assert events() == ["start", "update", "update"], "a press skips the update throttle"
+            paused = view(transport.requests[-1])
+            assert paused["blocks"][0]["status"] == "Paused"
+            assert [item["id"] for item in paused["blocks"][3]["items"]] == ["stop"], "hidden once pressed"
+            hidden = await phone("activity/press", **{**press, "request_id": "press-0002"})
+            assert hidden["result"]["status"] == "unsupported" or not hidden["success"], hidden
 
             await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
-            assert events() == ["start", "update"], "a restart continues the run without resending"
+            assert events() == ["start", "update", "update"], "a restart continues the run without resending"
 
             (config_path / "configuration.yaml").write_text(WASHER.format(enabled="true", accent="magenta"))
             try:
@@ -146,19 +208,21 @@ async def test_core(config_path: Path):
                 raise AssertionError("an invalid accent must be rejected")
             except HomeAssistantError as err:
                 assert "accent" in str(err)
-            assert events() == ["start", "update"], "a broken configuration leaves the run alone"
+            assert events() == ["start", "update", "update"], "a broken configuration leaves the run alone"
+
+            stopped = (await phone("activity/press", **{**press, "button_id": "stop", "request_id": "press-0003"}))
+            assert stopped["result"] == {"status": "done", "ended": True}, stopped
+            await wait_for(events, 4)
+            assert events() == ["start", "update", "update", "end"], events()
+            assert (await phone("activity/press", **{**press, "request_id": "press-0004"}))["result"] == {"status": "closed"}
             hass.states.async_set("sensor.washer_spin", "1400")
             await hass.async_block_till_done()
-            await asyncio.sleep(11)
-            await hass.async_block_till_done()
-            assert events() == ["start", "update", "update"], "and its runner keeps updating"
+            assert events() == ["start", "update", "update", "end"], "an ended run is not restarted while active"
 
             (config_path / "configuration.yaml").write_text(WASHER.format(enabled="false", accent="teal"))
             reloaded = await hass.services.async_call(DOMAIN, "reload", {}, blocking=True, return_response=True)
             await hass.async_block_till_done()
             assert reloaded["activities"][0]["enabled"] is False
-            assert events() == ["start", "update", "update", "end"], events()
-            assert "dismissal-date" not in transport.requests[-1]["body"]["aps"], "default dismissal"
 
             admin_socket = await Socket.open(client, admin_access)
             admin_socket.next += 1
@@ -170,25 +234,23 @@ async def test_core(config_path: Path):
             async with client.get(f"http://127.0.0.1:8123{module}") as response:
                 assert response.status == 200 and "customElements.define" in await response.text()
 
-            definition = {
-                "id": "dryer", "name": "Dryer", "enabled": False, "devices": [new["device_id"]],
-                "active": "{{ is_state('sensor.dryer', 'running') }}", "title": "Dryer cycle",
-                "progress": "{{ states('sensor.dryer_progress') }}", "style": "progress",
-                "compact": "Drying", "min_update_seconds": 10,
-            }
+            built = await admin_socket("dashboard/preset", preset="entity_state",
+                                       inputs={"entity": "sensor.dryer", "state": "running", "title": "Dryer"})
+            definition = {**built["result"], "id": "dryer", "devices": [new["device_id"]], "min_update_seconds": 10}
+            assert definition["enabled"] is False
             edit = {"activity_id": "dryer", "expected": None, "definition": definition}
             for command, args in (
                 ("read", {}), ("edit", edit), ("preview", {"definition": definition}), ("entities", {}),
+                ("preset", {"preset": "blank", "inputs": {}}),
             ):
                 denied = await phone(f"dashboard/{command}", **args)
                 assert denied["error"]["code"] == "unauthorized", denied
 
             before_dashboard = len(events())
             hass.states.async_set("sensor.dryer", "running")
-            hass.states.async_set("sensor.dryer_progress", "42")
             assert "sensor.dryer" in (await admin_socket("dashboard/entities"))["result"]
             preview = (await admin_socket("dashboard/preview", definition=definition))["result"]
-            assert preview["active"] and preview["content"]["progress"] == 0.42
+            assert preview["active"] and preview["content"]["blocks"][0]["status"] == "Running", preview
             assert len(events()) == before_dashboard, "preview never dispatches"
             invalid = await admin_socket("dashboard/edit", **{**edit, "definition": {**definition, "active": "{{ }}"}})
             assert invalid["error"]["code"] == "invalid_field"
@@ -209,9 +271,11 @@ async def test_core(config_path: Path):
             }))["result"]
             current = next(item["definition"] for item in enabled["activities"] if item["id"] == "dryer")
             await hass.async_block_till_done()
+            await wait_for(events, before_dashboard + 1)
             assert events()[before_dashboard:] == ["start"]
             aps = transport.requests[-1]["body"]["aps"]
-            assert aps["content-state"]["payload"]["custom"]["compact"] == "Drying"
+            assert aps["attributes"]["template"] == "dryer"
+            assert aps["content-state"]["view"]["blocks"][0]["title"] == "Dryer"
             assert transport.requests[-1]["url"].endswith(P2S)
             await phone("activity/associate", device_id=new["device_id"], lifecycle_id=aps["attributes"]["lifecycleID"],
                         activitykit_id="fixture-dryer", token=UPDATE, state="active")
@@ -221,10 +285,10 @@ async def test_core(config_path: Path):
             persisted = (await admin_socket("dashboard/read"))["result"]
             assert any(item["definition"] == current for item in persisted["activities"])
             assert events()[before_dashboard:] == ["start"], "reload keeps the same run"
-            await hass.services.async_call(DOMAIN, "reload", {}, blocking=True)
             deleted = (await admin_socket("dashboard/edit", activity_id="dryer", expected=current, definition=None))["result"]
             assert [item["id"] for item in deleted["activities"]] == ["washer"]
             await hass.async_block_till_done()
+            await wait_for(events, before_dashboard + 2)
             assert events()[before_dashboard:] == ["start", "end"]
             await admin_socket.socket.close()
 
@@ -233,6 +297,7 @@ async def test_core(config_path: Path):
             for secret in (P2S, OLD_P2S, UPDATE, SECRET, owner.id, new["device_id"]):
                 assert secret not in diagnostics
             await phone.socket.close()
+            await stranger.socket.close()
     finally:
         await hass.async_stop(force=True)
         await runner.cleanup()

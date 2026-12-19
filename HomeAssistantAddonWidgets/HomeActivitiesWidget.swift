@@ -11,32 +11,40 @@ struct HomeActivitiesWidget: Widget {
                 .activityBackgroundTint(ActivityPalette.panel)
                 .widgetURL(destination(context))
         } dynamicIsland: { context in
-            let payload = context.state.payload
+            let view = context.state.view
+            let accent = ActivityPalette.accent(view, scheme: .dark)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
                     card(context, expanded: true)
                 }
             } compactLeading: {
-                ActivityMark(payload: payload, stale: context.isStale)
+                GlanceView(glance: view.leading, accent: accent, stale: false)
             } compactTrailing: {
-                ActivityGlance(payload: payload, stale: context.isStale)
+                GlanceView(glance: view.trailing, accent: accent, stale: context.isStale)
             } minimal: {
-                ActivityMark(payload: payload, stale: context.isStale)
+                GlanceView(glance: view.minimal, accent: accent, stale: context.isStale)
             }
             .widgetURL(destination(context))
         }
     }
 
     private func card(_ context: ActivityViewContext<HomeActivity>, expanded: Bool = false) -> some View {
-        ActivityCard(payload: context.state.payload, stale: context.isStale,
-                     liveDemoID: context.attributes.isDemo ? context.attributes.lifecycleID : nil, expanded: expanded,
-                     remoteWasteID: context.attributes.isDemo ? nil : context.attributes.lifecycleID,
-                     wasteFeedback: context.state.wasteFeedback)
+        ActivityCard(view: context.state.view, stale: context.isStale, lifecycleID: context.attributes.lifecycleID,
+                     pressed: context.state.pressed, feedback: context.state.feedback, expanded: expanded)
     }
 
+    /// The app opens the activity's own link against the Home Assistant that sent it.
     private func destination(_ context: ActivityViewContext<HomeActivity>) -> URL? {
-        if context.attributes.isDemo { return context.attributes.kind.demoURL }
-        if case .waste(let pickup) = context.state.payload { return pickup.scheduleURL }
-        return context.attributes.kind.remoteURL
+        if context.attributes.isDemo {
+            return URL(string: "home-live-demo://activity/\(context.attributes.template)")
+        }
+        var parts = URLComponents()
+        parts.scheme = "home-live"
+        parts.host = "open"
+        parts.queryItems = [
+            context.attributes.installationID.map { URLQueryItem(name: "installation", value: $0) },
+            context.state.view.url.map { URLQueryItem(name: "url", value: $0) }
+        ].compactMap { $0 }
+        return parts.url
     }
 }

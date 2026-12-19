@@ -1,9 +1,9 @@
 start:
   fields:
-    schema_version: {required: true, example: 1, selector: {number: {min: 1, max: 1}}}
+    schema_version: {required: true, example: 2, selector: {number: {min: 2, max: 2}}}
     device_id: {required: true, example: "<registered-device-id>", selector: {text: {}}}
-    activity_key: {required: true, example: "waste:2026-12-21", selector: {text: {}}}
-    activity_type: {required: true, example: waste, selector: {select: {options: [waste, custom]}}}
+    activity_key: {required: true, example: "custom:washer:20261220T140000Z", selector: {text: {}}}
+    activity_type: {required: true, example: custom, selector: {select: {options: [custom]}}}
     request_id: {selector: {text: {}}}
     issued_at: {selector: {text: {}}}
     deadline: {selector: {text: {}}}
@@ -11,19 +11,19 @@ start:
     alert: {selector: {object: {}}}
 update:
   fields:
-    schema_version: {required: true, example: 1, selector: {number: {min: 1, max: 1}}}
+    schema_version: {required: true, example: 2, selector: {number: {min: 2, max: 2}}}
     device_id: {required: true, selector: {text: {}}}
     activity_key: {required: true, selector: {text: {}}}
-    activity_type: {required: true, selector: {select: {options: [waste, custom]}}}
+    activity_type: {required: true, selector: {select: {options: [custom]}}}
     request_id: {selector: {text: {}}}
     issued_at: {selector: {text: {}}}
     content: {required: true, selector: {object: {}}}
 end:
   fields:
-    schema_version: {required: true, example: 1, selector: {number: {min: 1, max: 1}}}
+    schema_version: {required: true, example: 2, selector: {number: {min: 2, max: 2}}}
     device_id: {required: true, selector: {text: {}}}
     activity_key: {required: true, selector: {text: {}}}
-    activity_type: {required: true, selector: {select: {options: [waste, custom]}}}
+    activity_type: {required: true, selector: {select: {options: [custom]}}}
     request_id: {selector: {text: {}}}
     issued_at: {selector: {text: {}}}
     content: {selector: {object: {}}}

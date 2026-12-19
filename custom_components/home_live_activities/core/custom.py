@@ -1,45 +1,61 @@
-"""Generic Live Activities defined in Home Assistant instead of in the app.
+"""Live Activities defined in Home Assistant: definitions, rendering and runs.
 
-An activity can be defined in the dashboard or in ``configuration.yaml``
-under ``home_live_activities: activities:``. The runtime renders the
-templates whenever their entities change and calls ``reconcile`` here, which
-decides whether to start, update or end the activity on each target phone.
+An activity is defined in the dashboard or in ``configuration.yaml`` under
+``home_live_activities: activities:``. A definition says when the activity runs
+(``active``), what it shows (``blocks`` and ``compact``, drawn by the app from
+the blocks in ``view.py``), and what its buttons do (``actions``). Any field
+can be a Home Assistant template. The runtime renders the templates whenever
+their entities change and calls ``reconcile`` here, which decides whether to
+start, update or end the activity on each target phone.
 
-The app draws a fixed set of blocks (``contract.CUSTOM_*``), so a new activity
-needs no app release. This module has no Home Assistant imports, so it is tested
-directly.
+Templates can read two variables besides Home Assistant's state:
+
+* ``run``: values that buttons set with ``set``, kept for the current run.
+* ``events``: upcoming events from the definition's ``calendars``.
+
+This module has no Home Assistant imports, so it is tested directly.
 
 Each period in which ``active`` is true is one *run* with its own activity key,
 ``custom:<id>:<UTC start>``. Finished keys are never reopened by the engine, so
-when a phone's activity ends early (dismissed, or the eight-hour limit) it stays
-ended until the next run.
+when a phone's activity ends early (dismissed, the eight-hour limit, or a
+button that ends it) it stays ended until the next run.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import contract
+from . import contract, view
 from .contract import ContractError
 from .engine import Engine, supports
 
 DEFINITION_FIELDS = {
-    "id", "name", "enabled", "devices", "active", "style", "title", "subtitle", "symbol", "accent", "status",
-    "progress", "timer_end", "timer_start", "counts_down", "rows", "compact", "max_hours",
-    "min_update_seconds", "dismissal",
+    "id", "name", "enabled", "devices", "active", "accent", "url", "blocks", "compact", "actions",
+    "calendars", "calendar_days", "max_hours", "min_update_seconds", "dismissal",
 }
-# Fields rendered as HA templates. Rows render label, value and symbol.
-RENDERED = ("active", "style", "title", "subtitle", "symbol", "accent", "status", "progress", "timer_end",
-            "timer_start", "counts_down", "compact")
-ROW_FIELDS = ("label", "value", "symbol")
+ACTION_FIELDS = {"action", "data", "set", "end"}
+CALENDAR_FIELDS = {"entity_id", "label", "detail", "symbol", "color"}
+# Fields of an item or block that the server reads and the phone never sees.
+SERVER_FIELDS = {"visible"}
 MAX_DEFINITIONS = 32
 MAX_TARGETS = 8
+MAX_CALENDARS = 12
+MAX_VARS = 16
 TIMER_TOLERANCE = timedelta(seconds=30)
 EMPTY = {"", "unknown", "unavailable", "none", "null"}
 TRUE = {"true", "on", "yes", "1", "open", "home"}
+ENTITY_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+SERVICE_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+PRESS_MEMORY = 16
+# Text limits for each rendered field, used to shorten long values with an ellipsis.
+TEXT_LIMITS = {
+    "title": view.LIMITS["title"], "subtitle": view.LIMITS["subtitle"], "status": view.LIMITS["status"],
+    "text": view.LIMITS["text"], "label": view.LIMITS["label"], "value": view.LIMITS["value"],
+}
 
 
 def is_template(value: Any) -> bool:
@@ -48,6 +64,55 @@ def is_template(value: Any) -> bool:
 
 def _literal(value: Any) -> bool:
     return value is not None and not is_template(value)
+
+
+def _where(ident: str) -> str:
+    return f"activity {ident}"
+
+
+def _check_block(raw: Any, where: str, *, nested: bool = False) -> None:
+    """Check a block's shape. Values that are templates are checked once rendered."""
+    if is_template(raw):
+        return
+    if not isinstance(raw, dict):
+        raise ContractError("invalid_field", f"{where} must be a block or a template")
+    kind = raw.get("type")
+    if kind not in view.BLOCK_TYPES:
+        raise ContractError("invalid_field", f"{where}.type must be one of {', '.join(view.BLOCK_TYPES)}")
+    if nested and kind not in view.COLUMN_TYPES:
+        raise ContractError("invalid_field", f"{where}: a {kind} block cannot sit in columns")
+    if unknown := set(raw) - view.FIELDS[kind] - {"type"} - SERVER_FIELDS:
+        raise ContractError("invalid_field", f"{where} has unsupported fields: {', '.join(sorted(unknown))}")
+    for name, value in raw.items():
+        if name == "items":
+            continue
+        if isinstance(value, (dict, list)):
+            raise ContractError("invalid_field", f"{where}.{name} must be text, a number or a template")
+        if name in ("symbol",) and _literal(value) and not view.is_symbol(value):
+            raise ContractError("invalid_field", f"{where}.symbol must be an SF Symbol name such as washer.fill")
+        if name == "color" and _literal(value) and not view.is_color(value):
+            raise ContractError("invalid_field", f"{where}.color must be a named colour or #RRGGBB")
+    if kind in view.MAX_ITEMS:
+        items = raw.get("items")
+        if is_template(items):
+            return
+        if not isinstance(items, list) or not 0 < len(items) <= view.MAX_ITEMS[kind]:
+            raise ContractError("invalid_field", f"{where}.items must list 1-{view.MAX_ITEMS[kind]} entries or be a template")
+        for index, item in enumerate(items):
+            at = f"{where}.items[{index}]"
+            if kind == "columns":
+                _check_block(item, at, nested=True)
+                continue
+            if not isinstance(item, dict) or set(item) - view.ITEM_FIELDS[kind] - SERVER_FIELDS:
+                raise ContractError("invalid_field",
+                                    f"{at} may set {', '.join(sorted(view.ITEM_FIELDS[kind] | SERVER_FIELDS))}")
+            if kind == "buttons" and not (isinstance(item.get("id"), str) and view.ID_PATTERN.match(item["id"])):
+                raise ContractError("invalid_field", f"{at}.id must be a lowercase identifier")
+
+
+def _check_glance(raw: Any, where: str) -> None:
+    if not isinstance(raw, dict) or set(raw) - view.GLANCE_FIELDS - SERVER_FIELDS:
+        raise ContractError("invalid_field", f"{where} may set symbol, text, progress, timer (with end, start and up) and color")
 
 
 def validate_definition(raw: Any) -> dict[str, Any]:
@@ -63,16 +128,14 @@ def validate_definition(raw: Any) -> dict[str, Any]:
     ident = raw.get("id")
     if not isinstance(ident, str) or not contract.TEMPLATE_ID_PATTERN.match(ident):
         raise ContractError("invalid_field", "id must be a lowercase identifier such as washer")
-    where = f"activity {ident}"
+    where = _where(ident)
     definition = {
         "id": ident, "name": raw.get("name", ident), "enabled": raw.get("enabled", True),
-        "devices": raw.get("devices", "all"), "active": raw.get("active"), "style": raw.get("style", "standard"),
-        "title": raw.get("title"), "subtitle": raw.get("subtitle"), "symbol": raw.get("symbol"),
-        "accent": raw.get("accent", "blue"), "status": raw.get("status"), "progress": raw.get("progress"),
-        "timer_end": raw.get("timer_end"), "timer_start": raw.get("timer_start"),
-        "counts_down": raw.get("counts_down", True), "rows": raw.get("rows", []), "compact": raw.get("compact"),
-        "max_hours": raw.get("max_hours", 8), "min_update_seconds": raw.get("min_update_seconds", 30),
-        "dismissal": raw.get("dismissal", "immediate"),
+        "devices": raw.get("devices", "all"), "active": raw.get("active"), "accent": raw.get("accent"),
+        "url": raw.get("url"), "blocks": raw.get("blocks"), "compact": raw.get("compact") or {},
+        "actions": raw.get("actions") or {}, "calendars": raw.get("calendars") or [],
+        "calendar_days": raw.get("calendar_days", 7), "max_hours": raw.get("max_hours", 8),
+        "min_update_seconds": raw.get("min_update_seconds", 30), "dismissal": raw.get("dismissal", "immediate"),
     }
     if not isinstance(definition["name"], str) or not 0 < len(definition["name"]) <= 64:
         raise ContractError("invalid_field", f"{where}: name must be 1-64 characters")
@@ -86,31 +149,73 @@ def validate_definition(raw: Any) -> dict[str, Any]:
         definition["devices"] = sorted(set(devices))
     if not isinstance(definition["active"], (bool, str)):
         raise ContractError("invalid_field", f"{where}: active must be a template or true/false")
-    if not isinstance(definition["title"], str) or not definition["title"].strip():
-        raise ContractError("invalid_field", f"{where}: title is required")
-    for name in ("style", "subtitle", "symbol", "accent", "status", "timer_end", "timer_start", "compact"):
-        value = definition[name]
-        if value is not None and not isinstance(value, str):
+    for name in ("accent", "url"):
+        if definition[name] is not None and not isinstance(definition[name], str):
             raise ContractError("invalid_field", f"{where}: {name} must be text or a template")
-    if _literal(definition["style"]) and definition["style"] not in contract.CUSTOM_STYLES:
-        raise ContractError("invalid_field", f"{where}: style must be one of {', '.join(contract.CUSTOM_STYLES)}")
-    if _literal(definition["accent"]) and definition["accent"] not in contract.CUSTOM_ACCENTS:
-        raise ContractError("invalid_field", f"{where}: accent must be one of {', '.join(contract.CUSTOM_ACCENTS)}")
-    if _literal(definition["symbol"]) and not contract.SYMBOL_PATTERN.match(definition["symbol"]):
-        raise ContractError("invalid_field", f"{where}: symbol must be an SF Symbol name such as washer.fill")
-    progress = definition["progress"]
-    if progress is not None and (isinstance(progress, bool) or not isinstance(progress, (str, int, float))):
-        raise ContractError("invalid_field", f"{where}: progress must be a percentage or a template")
-    if not isinstance(definition["counts_down"], (bool, str)):
-        raise ContractError("invalid_field", f"{where}: counts_down must be true/false or a template")
-    rows = definition["rows"]
-    if not isinstance(rows, list) or len(rows) > contract.CUSTOM_MAX_ROWS:
-        raise ContractError("invalid_field", f"{where}: rows must list at most {contract.CUSTOM_MAX_ROWS} rows")
-    for row in rows:
-        if not isinstance(row, dict) or set(row) - set(ROW_FIELDS) or not {"label", "value"} <= set(row):
-            raise ContractError("invalid_field", f"{where}: each row needs label and value, and may set symbol")
-        if not all(isinstance(row[name], (str, int, float)) for name in row):
-            raise ContractError("invalid_field", f"{where}: row fields must be text or templates")
+    if _literal(definition["accent"]) and not view.is_color(definition["accent"]):
+        raise ContractError("invalid_field", f"{where}: accent must be a named colour or #RRGGBB")
+    if _literal(definition["url"]) and not view.is_url(definition["url"]):
+        raise ContractError("invalid_field", f"{where}: url must be a Home Assistant path or an https:// link")
+
+    blocks = definition["blocks"]
+    if not is_template(blocks):
+        if not isinstance(blocks, list) or not 0 < len(blocks) <= view.MAX_BLOCKS:
+            raise ContractError("invalid_field", f"{where}: blocks must list 1-{view.MAX_BLOCKS} blocks or be a template")
+        for index, block in enumerate(blocks):
+            _check_block(block, f"{where}: blocks[{index}]")
+
+    compact = definition["compact"]
+    if not isinstance(compact, dict) or set(compact) - set(view.GLANCE_SLOTS):
+        raise ContractError("invalid_field", f"{where}: compact may set leading, trailing and minimal")
+    for slot, glance in compact.items():
+        if glance is not None:
+            _check_glance(glance, f"{where}: compact.{slot}")
+
+    actions = definition["actions"]
+    if not isinstance(actions, dict) or len(actions) > 8:
+        raise ContractError("invalid_field", f"{where}: actions maps up to 8 button ids to what they do")
+    for button, action in actions.items():
+        at = f"{where}: actions.{button}"
+        if not isinstance(button, str) or not view.ID_PATTERN.match(button):
+            raise ContractError("invalid_field", f"{at}: a button id must be a lowercase identifier")
+        if not isinstance(action, dict) or set(action) - ACTION_FIELDS or not action:
+            raise ContractError("invalid_field", f"{at} may set action, data, set and end")
+        if action.get("action") is not None and not (
+                isinstance(action["action"], str) and SERVICE_PATTERN.match(action["action"])):
+            raise ContractError("invalid_field", f"{at}.action must be a Home Assistant action such as script.turn_on")
+        if action.get("data") is not None and not isinstance(action["data"], dict):
+            raise ContractError("invalid_field", f"{at}.data must be a mapping")
+        values = action.get("set")
+        if values is not None and (not isinstance(values, dict) or len(values) > MAX_VARS or not all(
+                isinstance(key, str) and view.ID_PATTERN.match(key) and isinstance(value, (str, int, float, bool))
+                for key, value in values.items())):
+            raise ContractError("invalid_field", f"{at}.set maps names to text, numbers or true/false")
+        if not isinstance(action.get("end", False), bool):
+            raise ContractError("invalid_field", f"{at}.end must be true or false")
+
+    calendars = definition["calendars"]
+    if not isinstance(calendars, list) or len(calendars) > MAX_CALENDARS:
+        raise ContractError("invalid_field", f"{where}: calendars must list at most {MAX_CALENDARS} calendars")
+    normalized = []
+    for index, item in enumerate(calendars):
+        at = f"{where}: calendars[{index}]"
+        item = {"entity_id": item} if isinstance(item, str) else item
+        if not isinstance(item, dict) or set(item) - CALENDAR_FIELDS or not (
+                isinstance(item.get("entity_id"), str) and item["entity_id"].startswith("calendar.")
+                and ENTITY_PATTERN.match(item["entity_id"])):
+            raise ContractError("invalid_field", f"{at} is a calendar entity, or entity_id with label, detail, symbol and color")
+        if item.get("symbol") is not None and not view.is_symbol(item["symbol"]):
+            raise ContractError("invalid_field", f"{at}.symbol must be an SF Symbol name")
+        if item.get("color") is not None and not view.is_color(item["color"]):
+            raise ContractError("invalid_field", f"{at}.color must be a named colour or #RRGGBB")
+        for name in ("label", "detail"):
+            if item.get(name) is not None and not (isinstance(item[name], str) and 0 < len(item[name]) <= 40):
+                raise ContractError("invalid_field", f"{at}.{name} must be 1-40 characters")
+        normalized.append(item)
+    definition["calendars"] = normalized
+    days = definition["calendar_days"]
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 31:
+        raise ContractError("invalid_field", f"{where}: calendar_days must be between 1 and 31")
     hours = definition["max_hours"]
     if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not 0.25 <= hours <= 8:
         raise ContractError("invalid_field", f"{where}: max_hours must be between 0.25 and 8")
@@ -136,11 +241,79 @@ def validate_definitions(raw: Any) -> dict[str, dict[str, Any]]:
     return definitions
 
 
+# Calendars ---------------------------------------------------------------------------
+
+
+def _event_day(value: Any, zone: ZoneInfo) -> tuple[date, datetime | None] | None:
+    if isinstance(value, dict):
+        value = value.get("date") or value.get("dateTime")
+    if not isinstance(value, str):
+        return None
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", value):
+        try:
+            return date.fromisoformat(value), None
+        except ValueError:
+            return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=zone)
+    local = parsed.astimezone(zone)
+    return local.date(), local
+
+
+def events_from_calendars(response: Any, calendars: list[dict[str, Any]], now: datetime,
+                          zone: ZoneInfo) -> list[dict[str, Any]]:
+    """Normalize ``calendar.get_events`` response data into the ``events`` template variable.
+
+    Each event has its calendar's ``label``, ``detail``, ``symbol`` and ``color``,
+    its local ``date``, and ``days``: 0 today, 1 tomorrow. ``tile`` is ready to use
+    as an item of a tiles block, and ``row`` as an item of a rows block.
+    """
+    if not isinstance(response, dict):
+        return []
+    today = now.astimezone(zone).date()
+    events = []
+    for calendar in calendars:
+        entity_id = calendar["entity_id"]
+        items = (response.get(entity_id) or {}).get("events") or []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or (start := _event_day(item.get("start"), zone)) is None:
+                continue
+            day, at = start
+            if day < today:
+                continue
+            summary = str(item.get("summary") or "").strip()[:80]
+            label = calendar.get("label") or summary or entity_id.split(".", 1)[1].replace("_", " ").capitalize()
+            symbol = calendar.get("symbol") or "calendar"
+            color = calendar.get("color")
+            detail = calendar.get("detail")
+            tile = {"title": label[:40], "symbol": symbol}
+            if detail:
+                tile["subtitle"] = detail
+            if color:
+                tile["color"] = color
+            event = {
+                "calendar": entity_id, "summary": summary, "label": label, "detail": detail, "symbol": symbol,
+                "color": color, "date": day.isoformat(), "days": (day - today).days, "all_day": at is None,
+                "start": at.isoformat() if at else day.isoformat(),
+                "time": at.strftime("%H:%M") if at else None,
+                "tile": tile,
+                "row": {"label": label[:40], "value": (at.strftime("%H:%M") if at else day.strftime("%a %d %b")),
+                        "symbol": symbol, **({"color": color} if color else {})},
+            }
+            events.append(event)
+    events.sort(key=lambda item: (item["date"], item["start"], item["label"]))
+    return events[:64]
+
+
 # Rendering ------------------------------------------------------------------------
 
 
 def _clean(value: Any, limit: int) -> str | None:
-    if value is None:
+    if value is None or isinstance(value, (dict, list)):
         return None
     text = " ".join(str(value).split())
     if text.lower() in EMPTY:
@@ -195,92 +368,247 @@ class Rendered:
     warnings: list[str] = field(default_factory=list)
 
 
-def build_content(definition: dict[str, Any], values: dict[str, Any], rows: list[dict[str, Any]],
-                  zone: ZoneInfo) -> Rendered:
-    """Turn rendered template values into request content, falling back block by block.
+class _Builder:
+    """Turns rendered values into a view, dropping only what is invalid."""
 
-    A missing or invalid value drops its block, so one bad sensor never stops the
-    activity. A style whose block is missing falls back to ``standard``.
-    """
-    limits = contract.CUSTOM_LIMITS
-    warnings: list[str] = []
-    title = _clean(values.get("title"), limits["title"]) or definition["name"][: limits["title"]]
-    content: dict[str, Any] = {"template": definition["id"], "title": title}
+    def __init__(self, zone: ZoneInfo) -> None:
+        self.zone = zone
+        self.warnings: list[str] = []
 
-    style = str(values.get("style") or "standard").strip()
-    if style not in contract.CUSTOM_STYLES:
-        warnings.append("style")
-        style = "standard"
-    accent = str(values.get("accent") or "blue").strip()
-    if accent not in contract.CUSTOM_ACCENTS:
-        warnings.append("accent")
-        accent = "blue"
-    content["accent"] = accent
-    for name in ("subtitle", "status", "compact"):
-        if (text := _clean(values.get(name), limits[name])) is not None:
-            content[name] = text
-    symbol = _clean(values.get("symbol"), 48)
-    if symbol is not None:
-        if contract.SYMBOL_PATTERN.match(symbol):
-            content["symbol"] = symbol
-        else:
-            warnings.append("symbol")
-    if values.get("progress") is not None:
-        percent = _number(values["progress"])
-        if percent is None:
-            warnings.append("progress")
-        else:
-            content["progress"] = round(min(max(percent, 0), 100) / 100, 2)
-    if values.get("timer_end") is not None:
-        end = _instant(values["timer_end"], zone)
-        start = _instant(values["timer_start"], zone) if values.get("timer_start") is not None else None
+    def warn(self, where: str, what: str) -> None:
+        self.warnings.append(f"{where}: {what}")
+
+    def text(self, raw: dict[str, Any], name: str, where: str, limit: str | None = None) -> str | None:
+        return _clean(raw.get(name), TEXT_LIMITS[limit or name])
+
+    def color(self, value: Any, where: str) -> str | None:
+        if value is None or (isinstance(value, str) and value.strip().lower() in EMPTY):
+            return None
+        value = str(value).strip()
+        if view.is_color(value):
+            return value
+        self.warn(where, "unknown colour")
+        return None
+
+    def symbol(self, value: Any, where: str) -> str | None:
+        text = _clean(value, 48)
+        if text is None:
+            return None
+        if view.is_symbol(text):
+            return text
+        self.warn(where, "invalid symbol")
+        return None
+
+    def choice(self, value: Any, choices: tuple[str, ...], where: str) -> str | None:
+        text = _clean(value, 32)
+        if text is None:
+            return None
+        if text in choices:
+            return text
+        self.warn(where, f"unknown {text}")
+        return None
+
+    def fraction(self, value: Any, where: str) -> float | None:
+        """A percentage from 0 to 100, as a fraction."""
+        if value is None:
+            return None
+        number = _number(value)
+        if number is None:
+            if _clean(value, 40) is not None:
+                self.warn(where, "not a number")
+            return None
+        return round(min(max(number, 0), 100) / 100, 3)
+
+    def timer(self, raw: dict[str, Any], where: str, end_key: str = "end", start_key: str = "start",
+              up_key: str = "up") -> dict[str, Any] | None:
+        if raw.get(end_key) is None:
+            return None
+        end = _instant(raw[end_key], self.zone)
         if end is None:
-            warnings.append("timer_end")
+            if _clean(raw[end_key], 40) is not None:
+                self.warn(where, "timer end is not a time")
+            return None
+        timer: dict[str, Any] = {"end": contract.iso(end)}
+        start = _instant(raw[start_key], self.zone) if raw.get(start_key) is not None else None
+        if start is not None and start <= end:
+            timer["start"] = contract.iso(start)
+        if truthy(raw.get(up_key)) is True:
+            timer["up"] = True
+        return timer
+
+    def visible(self, raw: dict[str, Any]) -> bool:
+        return "visible" not in raw or truthy(raw["visible"]) is not False
+
+    def items(self, kind: str, raw: Any, where: str) -> list[dict[str, Any]]:
+        if not isinstance(raw, list):
+            if raw is not None:
+                self.warn(where, "items did not render to a list")
+            return []
+        items = []
+        for index, item in enumerate(raw):
+            at = f"{where}[{index}]"
+            if kind == "columns":
+                if (block := self.block(item, at, nested=True)) is not None:
+                    items.append(block)
+                continue
+            if not isinstance(item, dict) or not self.visible(item):
+                continue
+            if kind == "rows":
+                entry = {"label": self.text(item, "label", at), "value": self.text(item, "value", at)}
+                if entry["label"] is None or entry["value"] is None:
+                    continue
+            elif kind == "tiles":
+                entry = {"title": self.text(item, "title", at, "label"),
+                         "subtitle": self.text(item, "subtitle", at, "label")}
+                if entry["title"] is None:
+                    continue
+            else:
+                ident = item.get("id")
+                label = self.text(item, "label", at)
+                if not (isinstance(ident, str) and view.ID_PATTERN.match(ident)) or label is None:
+                    self.warn(at, "a button needs an id and a label")
+                    continue
+                entry = {"id": ident, "label": label,
+                         "style": self.choice(item.get("style"), view.BUTTON_STYLES, at)}
+            entry["symbol"] = self.symbol(item.get("symbol"), at)
+            entry["color"] = self.color(item.get("color"), at)
+            items.append({key: value for key, value in entry.items() if value is not None})
+            if len(items) == view.MAX_ITEMS[kind]:
+                break
+        return items
+
+    def block(self, raw: Any, where: str, *, nested: bool = False) -> dict[str, Any] | None:
+        if not isinstance(raw, dict) or not self.visible(raw):
+            return None
+        kind = raw.get("type")
+        if kind not in view.BLOCK_TYPES or (nested and kind not in view.COLUMN_TYPES):
+            self.warn(where, f"unsupported block {kind}")
+            return None
+        block: dict[str, Any] = {"type": kind}
+        if kind == "header":
+            block.update(symbol=self.symbol(raw.get("symbol"), where), title=self.text(raw, "title", where),
+                         subtitle=self.text(raw, "subtitle", where), status=self.text(raw, "status", where),
+                         color=self.color(raw.get("color"), where))
+            if not any(block.get(name) for name in ("symbol", "title", "subtitle", "status")):
+                return None
+        elif kind == "text":
+            block.update(text=self.text(raw, "text", where), style=self.choice(raw.get("style"), view.TEXT_STYLES, where),
+                         color=self.color(raw.get("color"), where),
+                         align=self.choice(raw.get("align"), view.ALIGNMENTS, where))
+            if block["text"] is None:
+                return None
+        elif kind == "progress":
+            block.update(value=self.fraction(raw.get("value"), where), label=self.text(raw, "label", where),
+                         text=self.text(raw, "text", where, "value"), color=self.color(raw.get("color"), where),
+                         style=self.choice(raw.get("style"), view.PROGRESS_STYLES, where))
+            if block["value"] is None:
+                return None
+        elif kind == "timer":
+            timer = self.timer(raw, where)
+            if timer is None:
+                return None
+            block.update(timer)
+            block.update(label=self.text(raw, "label", where), color=self.color(raw.get("color"), where))
+        elif kind in view.MAX_ITEMS:
+            block["items"] = self.items(kind, raw.get("items"), f"{where}.items")
+            if not block["items"]:
+                return None
+        return {key: value for key, value in block.items() if value is not None}
+
+    def glance(self, raw: Any, where: str) -> dict[str, Any] | None:
+        if not isinstance(raw, dict) or not self.visible(raw):
+            return None
+        glance: dict[str, Any] = {}
+        if (text := _clean(raw.get("text"), view.LIMITS["glance"])) is not None:
+            glance["text"] = text
+        elif (progress := self.fraction(raw.get("progress"), where)) is not None:
+            glance["progress"] = progress
+        elif raw.get("timer") is not None and isinstance(raw["timer"], dict) and (
+                timer := self.timer(raw["timer"], where)) is not None:
+            glance["timer"] = timer
+        elif (symbol := self.symbol(raw.get("symbol"), where)) is not None:
+            glance["symbol"] = symbol
         else:
-            timer: dict[str, Any] = {"end": contract.iso(end), "counts_down": truthy(values.get("counts_down", True)) is not False}
-            if start is not None and start <= end:
-                timer["start"] = contract.iso(start)
-            content["timer"] = timer
-    clean_rows = []
-    for row in rows:
-        label, value = _clean(row.get("label"), limits["label"]), _clean(row.get("value"), limits["value"])
-        if label is None or value is None:
-            continue
-        item = {"label": label, "value": value}
-        symbol = _clean(row.get("symbol"), 48)
-        if symbol and contract.SYMBOL_PATTERN.match(symbol):
-            item["symbol"] = symbol
-        clean_rows.append(item)
-    if clean_rows:
-        content["rows"] = clean_rows
-    needs = {"progress": "progress", "timer": "timer", "list": "rows"}
-    if style in needs and needs[style] not in content:
-        warnings.append(f"style_{style}_without_{needs[style]}")
-        style = "standard"
-    content["style"] = style
-    try:
-        contract.check_activity_size(contract.attributes("0" * 36, "custom"),
-                                     contract.content_state(contract.parse_custom_content(content)))
-    except ContractError as err:
-        return Rendered(None, warnings + [err.code])
-    return Rendered(content, warnings)
+            return None
+        if (color := self.color(raw.get("color"), where)) is not None:
+            glance["color"] = color
+        return glance
+
+
+def build_content(definition: dict[str, Any], values: dict[str, Any], zone: ZoneInfo) -> Rendered:
+    """Turn a rendered definition into request content, falling back block by block.
+
+    ``values`` holds the rendered ``accent``, ``url``, ``blocks`` and ``compact``.
+    A missing or invalid value drops only its block or item, so one bad sensor
+    never stops the activity. Blocks that do not fit in 4 KB are dropped from
+    the end.
+    """
+    builder = _Builder(zone)
+    content: dict[str, Any] = {"template": definition["id"]}
+    if (accent := builder.color(values.get("accent"), "accent")) is not None:
+        content["accent"] = accent
+    url = _clean(values.get("url"), view.MAX_URL)
+    if url is not None:
+        if view.is_url(url):
+            content["url"] = url
+        else:
+            builder.warn("url", "not a Home Assistant path or https:// link")
+    raw_blocks = values.get("blocks")
+    if not isinstance(raw_blocks, list):
+        builder.warn("blocks", "did not render to a list")
+        raw_blocks = []
+    blocks = [block for index, raw in enumerate(raw_blocks)
+              if (block := builder.block(raw, f"blocks[{index}]")) is not None][: view.MAX_BLOCKS]
+    seen: set[str] = set()
+    for block in blocks:
+        if block["type"] == "buttons":
+            block["items"] = [item for item in block["items"] if not (item["id"] in seen or seen.add(item["id"]))]
+    blocks = [block for block in blocks if block["type"] != "buttons" or block["items"]]
+    if not blocks:
+        blocks = [{"type": "header", "title": _clean(definition["name"], TEXT_LIMITS["title"])}]
+    content["blocks"] = blocks
+    compact = {slot: glance for slot, raw in (values.get("compact") or {}).items()
+               if slot in view.GLANCE_SLOTS and (glance := builder.glance(raw, f"compact.{slot}")) is not None}
+    if compact:
+        content["compact"] = compact
+    attrs = contract.attributes("0" * 36, definition["id"], "0" * 32)
+    while True:
+        try:
+            parsed = contract.parse_content(content)
+            contract.check_activity_size(attrs, contract.content_state(parsed))
+            return Rendered(parsed, builder.warnings)
+        except ContractError as err:
+            if err.code == "payload_too_large" and len(content["blocks"]) > 1:
+                content["blocks"] = content["blocks"][:-1]
+                builder.warn("blocks", "the last block did not fit in 4 KB")
+                continue
+            return Rendered(None, builder.warnings + [str(err)])
 
 
 def same_content(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
     """Equal, ignoring timer drift under 30 s, so a recomputed end time is not a push."""
     if old is None:
         return False
-    if {k: v for k, v in old.items() if k != "timer"} != {k: v for k, v in new.items() if k != "timer"}:
-        return False
-    a, b = old.get("timer"), new.get("timer")
-    if a is None or b is None:
-        return a is b
-    if a.get("counts_down") != b.get("counts_down") or ("start" in a) != ("start" in b):
-        return False
-    for name in ("end", "start"):
-        if name in a and abs(contract.parse_utc(a[name], name) - contract.parse_utc(b[name], name)) >= TIMER_TOLERANCE:
+    return _same(old, new)
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, dict) and isinstance(b, dict):
+        if a.keys() != b.keys():
             return False
-    return True
+        if "end" in a and isinstance(a["end"], str) and isinstance(b["end"], str):
+            for name in ("end", "start"):
+                if name in a and a[name] != b[name]:
+                    try:
+                        if abs(contract.parse_utc(a[name], name) - contract.parse_utc(b[name], name)) >= TIMER_TOLERANCE:
+                            return False
+                    except ContractError:
+                        return False
+            return all(_same(a[key], b[key]) for key in a if key not in ("end", "start"))
+        return all(_same(a[key], b[key]) for key in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 # Lifecycle --------------------------------------------------------------------------
@@ -289,12 +617,17 @@ def same_content(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
 def targets(definition: dict[str, Any], devices: dict[str, Any]) -> list[str]:
     """Registered phones for this activity. ``all`` means every phone whose app can draw it."""
     if definition["devices"] == "all":
-        return sorted(device_id for device_id, device in devices.items() if supports(device, "custom"))
+        return sorted(device_id for device_id, device in devices.items() if supports(device))
     return [device_id for device_id in definition["devices"] if device_id in devices]
 
 
 def run_key(definition: dict[str, Any], now: datetime) -> str:
     return f"custom:{definition['id']}:{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+
+def new_run(definition: dict[str, Any], now: datetime) -> dict[str, Any]:
+    return {"key": run_key(definition, now), "started_at": contract.iso(now), "sent_at": None,
+            "vars": {}, "presses": [], "ended": False}
 
 
 def _request(event: str, device_id: str, key: str, now: datetime, **fields: Any) -> contract.DispatchRequest:
@@ -304,15 +637,18 @@ def _request(event: str, device_id: str, key: str, now: datetime, **fields: Any)
     return contract.parse_request(event, raw)
 
 
+async def end_phones(engine: Engine, key: str, now: datetime, *, dismissal: str = "immediate",
+                     content: dict[str, Any] | None = None) -> None:
+    for record in engine.open_records("custom"):
+        if record["activity_key"] == key:
+            await engine.end(_request("end", record["device_id"], key, now, dismissal=dismissal, content=content))
+
+
 async def end_run(engine: Engine, definition_id: str, runs: dict[str, Any], now: datetime, *,
                   dismissal: str = "immediate", content: dict[str, Any] | None = None) -> None:
     run = runs.pop(definition_id, None)
-    if run is None:
-        return
-    for record in engine.open_records("custom"):
-        if record["activity_key"] == run["key"]:
-            await engine.end(_request("end", record["device_id"], run["key"], now, dismissal=dismissal,
-                                      content=content))
+    if run is not None:
+        await end_phones(engine, run["key"], now, dismissal=dismissal, content=content)
 
 
 async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, Any], *, active: bool | None,
@@ -327,10 +663,13 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
     run = runs.get(ident)
     if not definition["enabled"] or active is False:
         if run is not None:
-            await end_run(engine, ident, runs, now, dismissal=definition["dismissal"], content=content)
+            await end_run(engine, ident, runs, now, dismissal=definition["dismissal"],
+                          content=None if run.get("ended") else content)
         return {"state": "disabled" if not definition["enabled"] else "idle"}
     if active is None:
         return {"state": "waiting_for_state", "run": run and run["key"]}
+    if run is not None and run.get("ended"):
+        return {"state": "ended_early", "run": run["key"]}
     if content is None:
         return {"state": "content_invalid", "run": run and run["key"]}
 
@@ -338,12 +677,13 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
     if run is None:
         if not phones:
             return {"state": "no_devices"}
-        run = runs[ident] = {"key": run_key(definition, now), "started_at": contract.iso(now), "sent_at": None}
+        run = runs[ident] = new_run(definition, now)
     key = run["key"]
     deadline = contract.parse_utc(run["started_at"], "started_at") + timedelta(hours=definition["max_hours"])
-    parsed = contract.parse_custom_content(content).as_json()
     sent_at = contract.parse_utc(run["sent_at"], "sent_at") if run["sent_at"] else None
     hold_until = sent_at + timedelta(seconds=definition["min_update_seconds"]) if sent_at else None
+    if run.pop("urgent", False):
+        hold_until = None
     retry_at = None
     results: dict[str, str] = {}
     sent = False
@@ -357,7 +697,7 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
                                                  deadline=contract.iso(deadline)))
             sent = True
         elif record["phase"] in ("starting", "active"):
-            if same_content(record["content"], parsed):
+            if same_content(record["content"], content):
                 results[device_id] = record["status"]
                 continue
             if hold_until is not None and now < hold_until:
@@ -381,8 +721,15 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
     return status
 
 
+def remember_press(run: dict[str, Any], request_id: str, result: dict[str, Any]) -> None:
+    run["presses"] = (run["presses"] + [{"request_id": request_id, "result": result}])[-PRESS_MEMORY:]
+
+
+def earlier_press(run: dict[str, Any], request_id: str) -> dict[str, Any] | None:
+    return next((item["result"] for item in run["presses"] if item["request_id"] == request_id), None)
+
+
 async def prune_runs(engine: Engine, definitions: dict[str, Any], runs: dict[str, Any], now: datetime) -> None:
     """End runs whose definition was removed."""
     for ident in [ident for ident in runs if ident not in definitions]:
         await end_run(engine, ident, runs, now)
-

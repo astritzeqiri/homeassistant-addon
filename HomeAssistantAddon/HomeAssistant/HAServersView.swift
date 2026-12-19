@@ -17,7 +17,7 @@ struct HAServersView: View {
                     ContentUnavailableView {
                         Label("Connect Home Assistant", systemImage: "house")
                     } description: {
-                        Text("Sign in to browse entities and configure Live Activity sources. The Demo tab works offline.")
+                        Text("Sign in to receive the Live Activities your Home Assistant designs. The Demo tab works offline.")
                     } actions: {
                         Button("Add server") { onboarding = true }
                             .buttonStyle(.borderedProminent)
@@ -231,7 +231,7 @@ private struct HAServerView: View {
         .sheet(item: $onboarding) { request in HAOnboardingView(home: home, request: request) { _ in reconnect += 1 } }
         .confirmationDialog("Sign out of Home Assistant?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button("Sign out and remove this server", role: .destructive) { remove() }
-        } message: { Text("This removes its saved addresses and mappings from this iPhone and requests token revocation.") }
+        } message: { Text("This removes its saved addresses from this iPhone and requests token revocation.") }
         .confirmationDialog("Remove this address?", isPresented: Binding(get: { toRemove != nil }, set: { if !$0 { toRemove = nil } }),
                             titleVisibility: .visible, presenting: toRemove) { endpoint in
             Button("Remove address", role: .destructive) { remove(endpoint.id) }
@@ -289,17 +289,6 @@ private struct HAServerView: View {
                 } else if let first = profile.endpoints.first {
                     let other: HAAddressRole = first.role == .local ? .remote : .local
                     Button("Add \(other.title.lowercased()) address") { onboarding = .alternate(id, other) }
-                }
-            }
-
-            Section("Live Activity sources") {
-                NavigationLink("Entity and waste mappings") { HAMappingView(home: home, profile: profile) }
-                ForEach(profile.mappings.watchedIDs, id: \.self) { entityID in
-                    if let state = home.states[id]?[entityID] {
-                        LabeledContent(state.title, value: state.state)
-                    } else {
-                        LabeledContent(entityID, value: "Waiting for state")
-                    }
                 }
             }
 

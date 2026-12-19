@@ -1,6 +1,6 @@
 # Home Live Activities
 
-Show Home Assistant updates on your iPhone Lock Screen and Dynamic Island. The iPhone app includes an offline demo, a scheduled waste reminder, and a layout for custom activities defined in Home Assistant.
+Show Home Assistant updates on your iPhone Lock Screen and Dynamic Island. Home Assistant designs every activity from layout blocks, with buttons that run its actions, so new activities need no app update. The iPhone app draws them and includes an offline demo.
 
 ## Install the Home Assistant integration
 
@@ -45,7 +45,7 @@ Without Supervisor (Home Assistant Container or Core), run the provider as a sta
 
 1. Build the **HomeAssistantAddon** scheme in Xcode for an iPhone on **iOS 17.4 or later**. Connecting the app requires a reachable HTTPS Home Assistant URL. [Signing and onboarding](docs/home-assistant-onboarding.md#configure-a-signed-iphone-build)
 2. In the app, open **Servers → Add server**, sign in, then select **Register this iPhone** from the server details.
-3. For waste reminders, save your calendar or sensor mapping and select **Use this iPhone for waste reminders** as an administrator. For custom activities, open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity**. Set the trigger and recipients, compose the iPhone content, and render a preview before enabling it. [Dashboard and YAML examples](docs/custom-activities.md)
+3. Open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity** and a starting point such as an entity state, waste collection, 3D print or watering. Lay out the blocks and buttons, choose the phones, and render a preview before enabling it. [Dashboard and YAML examples](docs/custom-activities.md)
 
 To deliver activities to an iPhone, open **Configure → Add or replace the APNs key** and paste the `.p8` key with its Team ID and Key ID once. The integration hands the key to the provider and does not keep it, then switches the provider to Apple delivery. Use `development` for Debug builds and `production` for TestFlight. The [build tracker](BUILD_TRACKER.md) records the current verification status.
 

@@ -10,9 +10,10 @@ import _load  # noqa: E402
 
 core = _load.core()
 apns = _load.provider().apns
-contract, engine_module, storage, waste = core.contract, core.engine, core.storage, core.waste
+contract, engine_module, storage, view = core.contract, core.engine, core.storage, core.view
 
 USER = "fixture-user"
+KEY = "custom:fixture:20261220T140000Z"
 
 
 class Clock:
@@ -70,15 +71,28 @@ def run(coroutine):
 
 async def registered(engine, *, os_version="18.2", enabled=True, token="ab" * 32):
     status = await engine.register_device(USER, device_id=None, name="Fixture phone", app_id="com.example.homeassistantaddon",
-                                          environment="development", os_version=os_version, activities_enabled=enabled)
+                                          environment="development", os_version=os_version, activities_enabled=enabled,
+                                          activity_types=["custom"], custom_layout=view.LAYOUT_VERSION)
     if token:
         await engine.set_push_to_start_token(USER, status["device_id"], token)
     return status["device_id"]
 
 
-def waste_request(event, device_id, items=("bio", "paper"), day="2026-12-21", **extra):
-    raw = {"schema_version": 1, "device_id": device_id, "activity_key": f"waste:{day}", "activity_type": "waste", **extra}
+def content(items=("bio", "paper"), title="Fixture"):
+    """A small view whose rows name ``items``, so tests can tell versions apart."""
+    return {"template": "fixture", "blocks": [
+        {"type": "rows", "items": [{"label": item, "value": "1"} for item in items]},
+        {"type": "header", "symbol": "house.fill", "title": title},
+    ]}
+
+
+def labels(state):
+    """The row labels of a ``HomeActivity.ContentState`` built from ``content``."""
+    return [item["label"] for item in state["view"]["blocks"][0]["items"]]
+
+
+def request(event, device_id, items=("bio", "paper"), key=KEY, **extra):
+    raw = {"schema_version": 2, "device_id": device_id, "activity_key": key, "activity_type": "custom", **extra}
     if event != "end":
-        raw["content"] = {"collection_date": day, "time_zone": "Europe/Ljubljana",
-                          "items": [{"kind": kind} for kind in items]}
+        raw["content"] = content(items)
     return contract.parse_request(event, raw)

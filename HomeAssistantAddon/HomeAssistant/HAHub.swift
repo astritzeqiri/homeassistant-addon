@@ -46,8 +46,8 @@ final class HAHub {
         return profile
     }
 
-    func update(_ id: UUID, role: HAAddressRole? = nil, mappings: HAMappings? = nil) async throws {
-        _ = try await client.updateProfile(id, preferredRole: role, mappings: mappings)
+    func update(_ id: UUID, role: HAAddressRole? = nil) async throws {
+        _ = try await client.updateProfile(id, preferredRole: role)
         await reload()
     }
 
@@ -75,7 +75,7 @@ final class HAHub {
 
             for endpoint in endpoints {
                 do {
-                    try await api.follow(profile.mappings.watchedIDs, at: endpoint) { [weak self] in
+                    try await api.follow([], at: endpoint) { [weak self] in
                         await self?.setHealth(.connected(endpoint.role), for: id)
                     } onStates: { [weak self] incoming in
                         await self?.setStates(incoming, for: id)
@@ -105,14 +105,6 @@ final class HAHub {
     func stopMonitoring(_ id: UUID) {
         health[id] = .idle
         states[id] = [:]
-    }
-
-    func catalog(_ profile: HAProfile) async throws -> HACatalog {
-        try await withEndpoint(profile) { api, endpoint in try await api.catalog(at: endpoint) }
-    }
-
-    func pickups(_ profile: HAProfile) async throws -> [HAPickup] {
-        try await withEndpoint(profile) { api, endpoint in try await api.pickups(for: profile, at: endpoint) }
     }
 
     func setLiveActivityDevice(_ id: UUID, _ deviceID: String?, installationID: String? = nil) async throws {

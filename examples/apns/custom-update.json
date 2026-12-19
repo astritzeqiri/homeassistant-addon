@@ -2,29 +2,76 @@
   "body": {
     "aps": {
       "content-state": {
-        "payload": {
-          "custom": {
-            "accent": "teal",
-            "progress": 0.8,
-            "rows": [
-              {
-                "label": "Spin",
-                "value": "1200 rpm"
-              }
-            ],
-            "status": "Spinning",
-            "style": "progress",
-            "subtitle": "Cotton 40°",
-            "symbol": "washer.fill",
-            "template": "washer",
-            "timer": {
-              "countsDown": true,
-              "end": 819472200
+        "schemaVersion": 2,
+        "view": {
+          "accent": "teal",
+          "blocks": [
+            {
+              "status": "Spinning",
+              "subtitle": "Cotton 40°",
+              "symbol": "washer.fill",
+              "title": "Washing machine",
+              "type": "header"
             },
-            "title": "Washing machine"
-          }
-        },
-        "schemaVersion": 1
+            {
+              "text": "80%",
+              "type": "progress",
+              "value": 0.8
+            },
+            {
+              "items": [
+                {
+                  "end": 819472200,
+                  "label": "Done in",
+                  "type": "timer"
+                },
+                {
+                  "items": [
+                    {
+                      "label": "Spin",
+                      "symbol": "tornado",
+                      "value": "1200 rpm"
+                    }
+                  ],
+                  "type": "rows"
+                }
+              ],
+              "type": "columns"
+            },
+            {
+              "items": [
+                {
+                  "id": "pause",
+                  "label": "Pause",
+                  "symbol": "pause.fill"
+                },
+                {
+                  "id": "stop",
+                  "label": "Stop",
+                  "style": "destructive",
+                  "symbol": "stop.fill"
+                }
+              ],
+              "type": "buttons"
+            }
+          ],
+          "compact": {
+            "leading": {
+              "color": "teal",
+              "symbol": "washer.fill"
+            },
+            "minimal": {
+              "progress": 0.8
+            },
+            "trailing": {
+              "timer": {
+                "end": 819472200
+              }
+            }
+          },
+          "template": "washer",
+          "url": "/lovelace/laundry"
+        }
       },
       "event": "update",
       "stale-date": 1797804000,

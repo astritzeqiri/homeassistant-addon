@@ -1,265 +1,203 @@
 import ActivityKit
 import Foundation
 
-enum ActivityKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case waste, printer, irrigation
-    /// Defined in Home Assistant and drawn from the blocks in `CustomActivity`.
-    case custom
-
-    var id: Self { self }
-    /// Kinds with a designed demo in the app. Custom activities come from Home Assistant.
-    static let designed: [ActivityKind] = [.waste, .printer, .irrigation]
-
-    var shortName: String {
-        switch self {
-        case .waste: "Waste"
-        case .printer: "3D printer"
-        case .irrigation: "Irrigation"
-        case .custom: "Custom"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .waste: "Waste collection"
-        case .printer: "3D printer"
-        case .irrigation: "Irrigation"
-        case .custom: "Home Assistant"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .waste: "trash"
-        case .printer: "cube.transparent"
-        case .irrigation: "sprinkler.fill"
-        case .custom: "house.fill"
-        }
-    }
-}
-
+/// A Live Activity designed in Home Assistant.
+///
+/// The app knows nothing about what an activity is for. Home Assistant sends a
+/// view made of layout blocks (`ActivityView`), and the widget draws it. A new
+/// kind of activity needs no app release; only a new kind of block does, with a
+/// higher `ActivityView.layoutVersion`.
 struct HomeActivity: ActivityAttributes {
     let lifecycleID: UUID
-    let kind: ActivityKind
+    /// The activity definition's ID in Home Assistant, such as `washer`.
+    let template: String
+    /// The Home Assistant installation that started the activity, so a button press reaches it.
+    var installationID: String?
     let isDemo: Bool
 
     struct ContentState: Codable, Hashable, Sendable {
         let schemaVersion: Int
-        var payload: ActivityPayload
-        var wasteFeedback: WasteAcknowledgementFeedback?
+        var view: ActivityView
+        /// The button whose press is on its way to Home Assistant. Set only on this iPhone.
+        var pressed: String?
+        /// Why the last press did not go through. Set only on this iPhone.
+        var feedback: String?
 
-        init(_ payload: ActivityPayload) {
-            schemaVersion = 1
-            self.payload = payload
+        init(_ view: ActivityView) {
+            schemaVersion = 2
+            self.view = view
         }
     }
 }
 
-enum ActivityPayload: Codable, Hashable, Sendable {
-    case waste(WastePickup)
-    case printer(PrintJob)
-    case irrigation(WateringSession)
-    case custom(CustomActivity)
+/// The published contract is `schemas/activity-view.v2.schema.json` (`wire_view`).
+/// Unknown fields are ignored and unknown blocks are skipped, so a newer
+/// integration cannot break an older app.
+struct ActivityView: Codable, Hashable, Sendable {
+    /// Reported to Home Assistant when the app registers. Raise it with each new block or field.
+    static let layoutVersion = 2
 
-    var kind: ActivityKind {
-        switch self {
-        case .waste: .waste
-        case .printer: .printer
-        case .irrigation: .irrigation
-        case .custom: .custom
-        }
+    let template: String
+    var accent: String?
+    /// Opened when the activity is tapped: a Home Assistant path, https:// or homeassistant:// link.
+    var url: String?
+    var blocks: [ActivityBlock]
+    var compact: Compact?
+
+    struct Compact: Codable, Hashable, Sendable {
+        var leading: Glance?
+        var trailing: Glance?
+        var minimal: Glance?
     }
 
-    // Wire form: exactly one key naming the kind, such as {"waste": {...}}.
-    // Remote content arrives through APNs, so this shape is part of the
-    // published contract in schemas/apns-liveactivity.v1.schema.json.
-    private enum CodingKeys: String, CodingKey { case waste, printer, irrigation, custom }
+    /// One small thing for the Dynamic Island: a symbol, short text, progress or a timer.
+    struct Glance: Codable, Hashable, Sendable {
+        var symbol: String?
+        var text: String?
+        /// A fraction from 0 to 1.
+        var progress: Double?
+        var timer: ActivityTimer?
+        var color: String?
+    }
+
+    var buttonIDs: [String] {
+        blocks.flatMap { block -> [String] in
+            if case .buttons(let items) = block { return items.items.map(\.id) }
+            return []
+        }
+    }
+}
+
+struct ActivityTimer: Codable, Hashable, Sendable {
+    let end: Date
+    var start: Date?
+    /// Counts up from `start` (or `end`) instead of down to `end`.
+    var up: Bool?
+
+    var countsUp: Bool { up ?? false }
+}
+
+enum ActivityBlock: Codable, Hashable, Sendable {
+    case header(Header)
+    case text(TextBlock)
+    case progress(ProgressBlock)
+    case timer(TimerBlock)
+    case rows(Items<Row>)
+    case tiles(Items<Tile>)
+    case buttons(Items<Button>)
+    case columns(Items<ActivityBlock>)
+    case divider
+    /// A block from a newer integration. It is not drawn.
+    case unknown(String)
+
+    struct Header: Codable, Hashable, Sendable {
+        var symbol: String?
+        var title: String?
+        var subtitle: String?
+        var status: String?
+        var color: String?
+    }
+
+    struct TextBlock: Codable, Hashable, Sendable {
+        let text: String
+        var style: String?
+        var color: String?
+        var align: String?
+    }
+
+    struct ProgressBlock: Codable, Hashable, Sendable {
+        /// A fraction from 0 to 1.
+        let value: Double
+        var label: String?
+        var text: String?
+        var color: String?
+        var style: String?
+
+        var fraction: Double { min(max(value, 0), 1) }
+    }
+
+    struct TimerBlock: Codable, Hashable, Sendable {
+        let end: Date
+        var start: Date?
+        var up: Bool?
+        var label: String?
+        var color: String?
+
+        var timer: ActivityTimer { ActivityTimer(end: end, start: start, up: up) }
+    }
+
+    struct Items<Item: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+        let items: [Item]
+    }
+
+    struct Row: Codable, Hashable, Sendable {
+        var symbol: String?
+        let label: String
+        let value: String
+        var color: String?
+    }
+
+    struct Tile: Codable, Hashable, Sendable {
+        var symbol: String?
+        let title: String
+        var subtitle: String?
+        var color: String?
+    }
+
+    struct Button: Codable, Hashable, Sendable {
+        let id: String
+        let label: String
+        var symbol: String?
+        var color: String?
+        var style: String?
+    }
+
+    private enum Key: String, CodingKey { case type }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard container.allKeys.count == 1, let key = container.allKeys.first else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected one activity payload"))
-        }
-        switch key {
-        case .waste: self = .waste(try container.decode(WastePickup.self, forKey: .waste))
-        case .printer: self = .printer(try container.decode(PrintJob.self, forKey: .printer))
-        case .irrigation: self = .irrigation(try container.decode(WateringSession.self, forKey: .irrigation))
-        case .custom: self = .custom(try container.decode(CustomActivity.self, forKey: .custom))
+        let type = try decoder.container(keyedBy: Key.self).decode(String.self, forKey: .type)
+        switch type {
+        case "header": self = .header(try Header(from: decoder))
+        case "text": self = .text(try TextBlock(from: decoder))
+        case "progress": self = .progress(try ProgressBlock(from: decoder))
+        case "timer": self = .timer(try TimerBlock(from: decoder))
+        case "rows": self = .rows(try Items(from: decoder))
+        case "tiles": self = .tiles(try Items(from: decoder))
+        case "buttons": self = .buttons(try Items(from: decoder))
+        case "columns": self = .columns(try Items(from: decoder))
+        case "divider": self = .divider
+        default: self = .unknown(type)
         }
     }
 
     func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(type, forKey: .type)
         switch self {
-        case .waste(let value): try container.encode(value, forKey: .waste)
-        case .printer(let value): try container.encode(value, forKey: .printer)
-        case .irrigation(let value): try container.encode(value, forKey: .irrigation)
-        case .custom(let value): try container.encode(value, forKey: .custom)
+        case .header(let value): try value.encode(to: encoder)
+        case .text(let value): try value.encode(to: encoder)
+        case .progress(let value): try value.encode(to: encoder)
+        case .timer(let value): try value.encode(to: encoder)
+        case .rows(let value): try value.encode(to: encoder)
+        case .tiles(let value): try value.encode(to: encoder)
+        case .buttons(let value): try value.encode(to: encoder)
+        case .columns(let value): try value.encode(to: encoder)
+        case .divider, .unknown: break
         }
     }
-}
 
-enum WasteKind: String, Codable, Hashable, Sendable {
-    case bio, residual, paper, packaging, glass, hazardous
-
-    var english: String {
+    var type: String {
         switch self {
-        case .bio: "Bio waste"
-        case .residual: "Other waste"
-        case .paper: "Paper"
-        case .packaging: "Mixed packaging"
-        case .glass: "Glass"
-        case .hazardous: "Hazardous waste"
+        case .header: "header"
+        case .text: "text"
+        case .progress: "progress"
+        case .timer: "timer"
+        case .rows: "rows"
+        case .tiles: "tiles"
+        case .buttons: "buttons"
+        case .columns: "columns"
+        case .divider: "divider"
+        case .unknown(let type): type
         }
     }
-
-    var slovenian: String {
-        switch self {
-        case .bio: "Biološki odpadki"
-        case .residual: "Ostali odpadki"
-        case .paper: "Papir"
-        case .packaging: "Mešana embalaža"
-        case .glass: "Steklo"
-        case .hazardous: "Nevarni odpadki"
-        }
-    }
-}
-
-enum PackagingContainer: String, Codable, CaseIterable, Identifiable, Sendable {
-    case bin, bag
-
-    var id: Self { self }
-    var title: String { self == .bin ? "Yellow-lid bin" : "Collection bag" }
-}
-
-struct WastePickup: Codable, Hashable, Sendable {
-    let items: [WasteKind]
-    let readyBy: Date
-    let packaging: PackagingContainer
-    var prepared: Bool
-    var acknowledgementInstallationID: String?
-
-    var scheduleURL: URL? {
-        guard let id = acknowledgementInstallationID else { return ActivityKind.waste.remoteURL }
-        return URL(string: "home-live://waste/\(id)")
-    }
-
-    func container(for kind: WasteKind) -> String {
-        switch kind {
-        case .bio: "Brown bin"
-        case .residual: "Black bin"
-        case .paper: "Green bin"
-        case .packaging: packaging.title
-        case .glass, .hazardous: "Collection point"
-        }
-    }
-
-    func assetName(for kind: WasteKind) -> String? {
-        switch kind {
-        case .bio: "BinBio"
-        case .residual: "BinResidual"
-        case .paper: "BinPaper"
-        case .packaging: packaging == .bin ? "BinPackaging" : "BagPackaging"
-        case .glass, .hazardous: nil
-        }
-    }
-}
-
-enum WasteAcknowledgementFeedback: String, Codable, Hashable, Sendable {
-    case checking, offline, uncertain, timedOut, changed, sourceUnavailable, closed, signIn
-
-    var message: LocalizedStringResource {
-        switch self {
-        case .checking: "Checking with Home Assistant…"
-        case .offline: "Home Assistant is unreachable. Try again when connected."
-        case .uncertain: "Couldn’t confirm. Tap to check again."
-        case .timedOut: "Home Assistant took too long. Try again."
-        case .changed: "The collection changed. Open the schedule."
-        case .sourceUnavailable: "Home Assistant couldn’t check the schedule. Try again."
-        case .closed: "This reminder can no longer be marked."
-        case .signIn: "Open the app and check your Home Assistant connection."
-        }
-    }
-}
-
-struct ActivityCountdown: Codable, Hashable, Sendable {
-    let start: Date
-    let end: Date
-
-    var interval: ClosedRange<Date> { start...max(start, end) }
-}
-
-struct PrintJob: Codable, Hashable, Sendable {
-    enum Stage: String, Codable, Hashable, Sendable {
-        case preparing, printing, paused, failed, complete
-        var title: String { rawValue.capitalized }
-    }
-
-    var stage: Stage
-    var progress: Int
-    var countdown: ActivityCountdown?
-    var pausedSeconds: Int?
-    let visibleJobName: String?
-}
-
-struct WateringSession: Codable, Hashable, Sendable {
-    enum Stage: String, Codable, Hashable, Sendable {
-        case watering, paused, inactive, error
-        var title: String { rawValue.capitalized }
-    }
-
-    var stage: Stage
-    let zone: String
-    var countdown: ActivityCountdown?
-    var pausedSeconds: Int?
-    var extended: Bool
-}
-
-/// A Live Activity that Home Assistant defines, drawn from a fixed set of blocks.
-///
-/// Home Assistant fills these fields from templates (`core/custom.py`), so a new
-/// activity needs no app release. Unknown styles and accents fall back to
-/// defaults, and unknown fields are ignored, so a newer integration cannot break
-/// an older app. The app reports `layoutVersion` when it registers; a new block
-/// needs an app release and a higher version.
-struct CustomActivity: Codable, Hashable, Sendable {
-    static let layoutVersion = 1
-
-    enum Style: String, Sendable { case standard, progress, timer, list }
-
-    enum Accent: String, Sendable { case blue, teal, green, yellow, orange, red, pink, purple, indigo, gray }
-
-    struct Timer: Codable, Hashable, Sendable {
-        /// Counts down to `end`. Counting up, it counts from `start`, or from `end` without one.
-        let end: Date
-        let start: Date?
-        let countsDown: Bool?
-
-        var down: Bool { countsDown ?? true }
-        var origin: Date { down ? end : (start ?? end) }
-    }
-
-    struct Row: Codable, Hashable, Sendable {
-        let label: String
-        let value: String
-        let symbol: String?
-    }
-
-    let template: String
-    let style: String?
-    let title: String
-    let subtitle: String?
-    let symbol: String?
-    let accent: String?
-    let status: String?
-    /// A fraction from 0 to 1.
-    let progress: Double?
-    let timer: Timer?
-    let rows: [Row]?
-    let compact: String?
-
-    var layout: Style { style.flatMap(Style.init(rawValue:)) ?? .standard }
-    var tint: Accent { accent.flatMap(Accent.init(rawValue:)) ?? .blue }
-    var visibleRows: [Row] { Array((rows ?? []).prefix(4)) }
-    var fraction: Double? { progress.map { min(max($0, 0), 1) } }
 }

@@ -63,39 +63,6 @@ enum LiveActivityWire {
     }
 }
 
-extension HAMappings {
-    /// The admin waste configuration sent to the integration for one recipient phone.
-    func wasteConfiguration(deviceID: String, enabled: Bool) -> HAJSON {
-        var keys: [String: HAJSON] = [:]
-        for (kind, key) in pickupKeys where !key.isEmpty { keys[kind.rawValue] = .string(key) }
-        var calendarMap: [String: HAJSON] = [:]
-        for (kind, entity) in calendars { calendarMap[kind.rawValue] = .string(entity) }
-        return .object([
-            "enabled": .bool(enabled),
-            "device_id": .string(deviceID),
-            "source": .string(wasteSource == .calendars ? "calendars" : "sensor"),
-            "sensor": .object([
-                "entity_id": pickupSensor.map(HAJSON.string) ?? .null,
-                "attribute": .string(pickupsAttribute.isEmpty ? "pickups" : pickupsAttribute),
-                "keys": .object(keys)
-            ]),
-            "calendars": .object(calendarMap)
-        ])
-    }
-}
-
-enum WasteAcknowledgementMode: String, CaseIterable {
-    case off, update, end
-
-    var title: LocalizedStringResource {
-        switch self {
-        case .off: "Off"
-        case .update: "Show Prepared"
-        case .end: "End reminder"
-        }
-    }
-}
-
 struct RemoteDeviceSummary: Equatable, Sendable {
     struct Activity: Equatable, Sendable {
         let key: String
@@ -109,14 +76,8 @@ struct RemoteDeviceSummary: Equatable, Sendable {
     let environment: String
     let providerEnvironment: String?
     let activitiesEnabled: Bool
-    let wasteRecipient: Bool
-    let wasteEnabled: Bool
-    let wasteItems: [String]
-    let wastePrepared: Bool
-    let wasteAcknowledgement: WasteAcknowledgementMode?
-    let wasteExcluded: [String]
     let latest: Activity?
-    /// Activities defined in Home Assistant's configuration.yaml that target this iPhone.
+    /// Activities designed in Home Assistant that target this iPhone.
     let custom: [Custom]
 
     struct Custom: Identifiable, Equatable {
@@ -132,12 +93,6 @@ struct RemoteDeviceSummary: Equatable, Sendable {
         providerEnvironment = json["provider_environment"]?.string
         pushToStartRegistered = json["push_to_start_token"]?.string == "registered"
         activitiesEnabled = json["activities_enabled"]?.bool ?? false
-        wasteRecipient = json["waste_recipient"]?.bool ?? false
-        wasteEnabled = json["waste"]?["enabled"]?.bool ?? wasteRecipient
-        wasteItems = json["waste"]?["items"]?.array?.compactMap(\.string) ?? []
-        wastePrepared = json["waste"]?["prepared"]?.bool ?? false
-        wasteAcknowledgement = json["waste"]?["acknowledgement"]?.string.flatMap(WasteAcknowledgementMode.init)
-        wasteExcluded = json["waste"]?["excluded"]?.array?.compactMap(\.string) ?? []
         custom = json["custom"]?.array?.compactMap { item in
             guard let id = item["id"]?.string, let name = item["name"]?.string else { return nil }
             let enabled = item["enabled"]?.bool ?? true
@@ -171,7 +126,7 @@ final class RemoteActivities {
     @ObservationIgnored private var pushToStartToken: String?
     @ObservationIgnored private var updateTokens: [String: String] = [:]
     @ObservationIgnored private var followed: Set<String> = []
-    @ObservationIgnored private var acknowledging: Set<UUID> = []
+    @ObservationIgnored private var pressing: Set<UUID> = []
 
     init(hub: HAHub) { self.hub = hub }
 
@@ -215,8 +170,8 @@ final class RemoteActivities {
                 "os_version": .string(UIDevice.current.systemVersion),
                 "activities_enabled": .bool(ActivityAuthorizationInfo().areActivitiesEnabled),
                 // What this build can draw, so Home Assistant never starts an activity it cannot show.
-                "activity_types": .array([.string(ActivityKind.waste.rawValue), .string(ActivityKind.custom.rawValue)]),
-                "custom_layout": .number(Double(CustomActivity.layoutVersion))
+                "activity_types": .array([.string("custom")]),
+                "custom_layout": .number(Double(ActivityView.layoutVersion))
             ])
             guard let deviceID = result["device_id"]?.string,
                   let installationID = result["installation_id"]?.string else { throw HAError.invalidResponse }
@@ -260,124 +215,89 @@ final class RemoteActivities {
         summaries[profile.id] = nil
     }
 
-    /// Admin only on HA: make this iPhone the waste reminder recipient, or turn reminders off.
-    func configureWaste(_ profile: HAProfile, enabled: Bool, acknowledgement: WasteAcknowledgementMode? = nil) async throws {
-        guard let device = profile.liveActivityDeviceID else { return }
-        busy.insert(profile.id)
-        defer { busy.remove(profile.id) }
-        let config = acknowledgement.map { mode in
-            HAJSON.object(["device_id": .string(device), "acknowledgement": .string(mode.rawValue)])
-        } ?? profile.mappings.wasteConfiguration(deviceID: device, enabled: enabled)
-        _ = try await hub.command(profile, "home_live_activities/waste/configure", ["config": config])
-        try await refresh(profile.id)
-    }
-
     func profile(forInstallation installationID: String) -> HAProfile? {
         let matches = registered.filter { $0.liveActivityInstallationID == installationID }
         return matches.count == 1 ? matches.first : nil
     }
 
-    func wasteSchedule(for profile: HAProfile) async throws -> [HAPickup] {
-        guard let device = profile.liveActivityDeviceID else { throw HAError.notFound }
-        let response = try await hub.command(profile, "home_live_activities/device/status", ["device_id": .string(device)])
-        guard response["waste_recipient"]?.bool == true else { throw HAError.notFound }
-        guard let waste = response["waste"], waste["source_available"]?.bool == true else { throw HAError.calendarMapping }
-        return waste["upcoming"]?.array?.compactMap { item in
-            guard let kind = item["kind"]?.string.flatMap(WasteKind.init), let date = item["date"]?.string else { return nil }
-            return HAPickup(kind: kind, day: date)
-        } ?? []
+    /// The page an activity asks to open: a path on the Home Assistant that sent it,
+    /// or an https:// or homeassistant:// link. Anything else opens nothing.
+    func destination(installation: String?, link: String?) -> URL? {
+        guard let link, link.count <= 200 else { return nil }
+        if link.hasPrefix("/"), !link.hasPrefix("//"),
+           let profile = installation.flatMap(profile(forInstallation:)),
+           let origin = profile.orderedEndpoints.first(where: { !$0.needsSignIn })?.origin ?? profile.orderedEndpoints.first?.origin {
+            return URL(string: origin.title + link)
+        }
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return nil }
+        return scheme == "https" || scheme == "homeassistant" ? url : nil
     }
 
-    func acknowledgeWaste(lifecycleID: UUID, kinds: [String]) async {
+    /// A tap on a button Home Assistant put in one of its activities. The action itself is
+    /// defined in Home Assistant; this only says which button on which activity was pressed.
+    func press(lifecycleID: UUID, buttonID: String) async {
         guard let activity = Activity<HomeActivity>.activities.first(where: {
             $0.attributes.lifecycleID == lifecycleID && !$0.attributes.isDemo && $0.activityState == .active
-        }), case .waste(let pickup) = activity.content.state.payload, !pickup.prepared,
-              let installation = pickup.acknowledgementInstallationID,
-              kinds == pickup.items.map(\.rawValue), acknowledging.insert(lifecycleID).inserted else { return }
+        }), activity.content.state.view.buttonIDs.contains(buttonID), activity.content.state.pressed == nil,
+              let installation = activity.attributes.installationID,
+              pressing.insert(lifecycleID).inserted else { return }
         let activityID = activity.id
-        defer { acknowledging.remove(lifecycleID) }
-        await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .checking)
+        defer { pressing.remove(lifecycleID) }
+        await Self.render(activityID, pressed: buttonID, feedback: nil)
         await hub.reload()
         guard let profile = profile(forInstallation: installation), let device = profile.liveActivityDeviceID else {
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .signIn)
+            await Self.render(activityID, pressed: nil, feedback: "Open the app and sign in to Home Assistant.")
             return
         }
-
-        let outcome: HAJSON
+        let fields: [String: HAJSON] = [
+            "device_id": .string(device), "lifecycle_id": .string(lifecycleID.uuidString),
+            "button_id": .string(buttonID), "request_id": .string(UUID().uuidString)
+        ]
+        let feedback: String?
         do {
-            outcome = try await Self.requestAcknowledgement([
-                "device_id": .string(device), "installation_id": .string(installation),
-                "lifecycle_id": .string(lifecycleID.uuidString), "items": .array(kinds.map(HAJSON.string))
-            ]) { fields, commit in
-                try await hub.command(profile, "home_live_activities/waste/acknowledge", fields, mayChangeState: commit)
+            let result = try await Self.sendPress(fields) { fields in
+                try await hub.command(profile, "home_live_activities/activity/press", fields, mayChangeState: true)
             }
-        } catch {
-            let feedback: WasteAcknowledgementFeedback
-            switch error {
-            case HAError.commandUncertain: feedback = .uncertain
-            case HAError.unavailable: feedback = .offline
-            case HAError.forbidden, HAError.notFound: feedback = .closed
-            default: feedback = .signIn
-            }
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: feedback)
-            return
-        }
-        switch outcome["status"]?.string {
-        case "acknowledged":
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: nil,
-                                             prepared: true, end: outcome["presentation"]?.string == "end")
-        case "changed":
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .changed)
-        case "source_unavailable":
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .sourceUnavailable)
-        case "timed_out":
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .timedOut)
-        case "closed":
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .closed)
-        default:
-            await Self.renderAcknowledgement(activityID, pickup: pickup, feedback: .uncertain)
-        }
-    }
-
-    static func requestAcknowledgement(_ fields: [String: HAJSON],
-                                       send: ([String: HAJSON], Bool) async throws -> HAJSON) async throws -> HAJSON {
-        var message = fields
-        message["commit"] = .bool(false)
-        let checked = try await send(message, false)
-        guard checked["status"]?.string == "ready" else { return checked }
-        do {
-            message["commit"] = .bool(true)
-            return try await send(message, true)
+            feedback = Self.pressFeedback(result)
         } catch HAError.commandUncertain {
-            message["commit"] = .bool(false)
-            if let checked = try? await send(message, false),
-               checked["status"]?.string == "acknowledged" {
-                return checked
-            }
-            throw HAError.commandUncertain
+            feedback = "Home Assistant did not confirm the press."
+        } catch HAError.unavailable {
+            feedback = "Home Assistant is unreachable."
+        } catch HAError.forbidden, HAError.notFound {
+            feedback = "This activity is no longer running."
+        } catch {
+            feedback = "Open the app and sign in to Home Assistant."
+        }
+        // Home Assistant pushes the new state itself. Only clear the busy mark here.
+        await Self.render(activityID, pressed: nil, feedback: feedback)
+    }
+
+    /// Send one press, and once more with the same request ID if the answer was lost.
+    /// Home Assistant runs a request ID once, so the retry never runs the action twice.
+    static func sendPress(_ fields: [String: HAJSON], send: ([String: HAJSON]) async throws -> HAJSON) async throws -> HAJSON {
+        do { return try await send(fields) }
+        catch HAError.commandUncertain { return try await send(fields) }
+    }
+
+    static func pressFeedback(_ result: HAJSON) -> String? {
+        switch result["status"]?.string {
+        case "done": nil
+        case "closed": "This activity is no longer running."
+        case "unsupported": "Home Assistant no longer has this button."
+        case "failed" where result["reason"]?.string == "timeout": "Home Assistant took too long to respond."
+        default: "Home Assistant could not run this action."
         }
     }
 
-    @concurrent private static func renderAcknowledgement(
-        _ id: String, pickup: WastePickup, feedback: WasteAcknowledgementFeedback?, prepared: Bool = false,
-        end: Bool = false
-    ) async {
+    @concurrent private static func render(_ id: String, pressed: String?, feedback: String?) async {
         guard let activity = Activity<HomeActivity>.activities.first(where: { $0.id == id && !$0.attributes.isDemo }),
               activity.activityState == .active else { return }
         var state = activity.content.state
-        guard case .waste(var current) = state.payload,
-              current.items == pickup.items, current.acknowledgementInstallationID == pickup.acknowledgementInstallationID,
-              !current.prepared || prepared else { return }
-        if prepared { current.prepared = true }
-        state.payload = .waste(current)
-        state.wasteFeedback = feedback
-        let content = ActivityContent(state: state, staleDate: activity.content.staleDate,
-                                      relevanceScore: activity.content.relevanceScore)
-        if end {
-            await activity.end(content, dismissalPolicy: .immediate)
-        } else {
-            await activity.update(content)
-        }
+        guard state.pressed != pressed || state.feedback != feedback else { return }
+        state.pressed = pressed
+        state.feedback = feedback
+        await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate,
+                                              relevanceScore: activity.content.relevanceScore))
     }
 
     // ActivityKit observation ------------------------------------------------

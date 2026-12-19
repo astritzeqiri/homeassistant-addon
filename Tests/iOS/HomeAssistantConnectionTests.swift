@@ -161,16 +161,6 @@ struct HomeAssistantConnectionTests {
         #expect(states["sensor.fixture"]?.state == "12")
     }
 
-    @Test func pickupDayPreservesAllDayDatesAndUsesServerTimeZone() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Ljubljana"))
-        #expect(HAReadAPI.pickupDay("2026-03-29", calendar: calendar) == "2026-03-29")
-        #expect(HAReadAPI.pickupDay("2026-03-28T23:10:00.123Z", calendar: calendar) == "2026-03-29")
-        #expect(HAReadAPI.pickupDay("2026-10-25T02:10:00+02:00", calendar: calendar) == "2026-10-25")
-        #expect(HAReadAPI.pickupDay("2026-10-25T02:10:00+01:00", calendar: calendar) == "2026-10-25")
-        #expect(HAReadAPI.pickupDay("2026-02-31", calendar: calendar) == nil)
-    }
-
     private static func metadata(host: String, s256: Bool) -> HAHTTPResponse {
         metadata(authorization: "https://\(host)/auth/authorize", token: "https://\(host)/auth/token", s256: s256)
     }

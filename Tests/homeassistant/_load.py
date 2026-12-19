@@ -19,7 +19,7 @@ def package(name: str, path: Path):
 
 def core():
     package("hla_core", ROOT / "custom_components/home_live_activities/core")
-    import hla_core.contract, hla_core.custom, hla_core.engine, hla_core.provider_setup, hla_core.storage, hla_core.waste  # noqa: E401,F401
+    import hla_core.contract, hla_core.custom, hla_core.engine, hla_core.provider_setup, hla_core.storage, hla_core.view, hla_core.presets  # noqa: E401,F401
     return sys.modules["hla_core"]
 
 

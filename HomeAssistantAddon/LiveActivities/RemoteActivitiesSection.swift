@@ -25,24 +25,6 @@ struct RemoteActivitiesSection: View {
                     Label("Home Assistant has no APNs provider configured yet.", systemImage: "exclamationmark.triangle")
                         .font(.caption)
                 }
-                if summary.wasteEnabled {
-                    LabeledContent("Waste reminders", value: "This iPhone")
-                    if !summary.wasteItems.isEmpty {
-                        LabeledContent("Tonight", value: summary.wasteItems.compactMap { WasteKind(rawValue: $0)?.english }.joined(separator: ", "))
-                        if summary.wastePrepared { Label("Bins are out", systemImage: "checkmark.circle") }
-                    }
-                    if let mode = summary.wasteAcknowledgement {
-                        Picker("Household acknowledgement", selection: Binding(get: { mode }, set: { choice in
-                            guard choice != mode else { return }
-                            run { try await remote.configureWaste(profile, enabled: true, acknowledgement: choice) }
-                        })) {
-                            ForEach(WasteAcknowledgementMode.allCases, id: \.self) { choice in
-                                Text(choice.title).tag(choice)
-                            }
-                        }
-                        .disabled(busy)
-                    }
-                }
                 ForEach(summary.custom) { activity in
                     VStack(alignment: .leading, spacing: 3) {
                         LabeledContent(activity.name, value: LiveActivityWire.deliveryTitle(activity.state))
@@ -61,10 +43,6 @@ struct RemoteActivitiesSection: View {
                         }
                     }
                 }
-                Button(summary.wasteEnabled ? "Turn off waste reminders" : "Use this iPhone for waste reminders") {
-                    run { try await remote.configureWaste(profile, enabled: !summary.wasteEnabled) }
-                }
-                .disabled(busy)
                 Button("Remove this iPhone", role: .destructive) { confirmRemove = true }.disabled(busy)
             } else if profile.liveActivityDeviceID != nil {
                 Button("Refresh registration") { run { try await remote.register(profile) } }.disabled(busy)
@@ -77,7 +55,7 @@ struct RemoteActivitiesSection: View {
         } header: {
             Text("Remote Live Activities")
         } footer: {
-            Text("Waste reminders use the sources in Entity and waste mappings and require a Home Assistant administrator. Other activities are defined under home_live_activities in Home Assistant’s configuration.yaml. APNs acceptance is shown separately from what this iPhone reports.")
+            Text("Activities are designed in Home Assistant under Live Activities in the sidebar. This iPhone draws whatever they send, so new ones need no app update. APNs acceptance is shown separately from what this iPhone reports.")
         }
         .task(id: profile.liveActivityDeviceID) {
             if profile.liveActivityDeviceID != nil { try? await remote.refresh(profile.id) }

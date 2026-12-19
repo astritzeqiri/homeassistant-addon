@@ -3,7 +3,7 @@ import Foundation
 enum HAError: LocalizedError, Equatable {
     case invalidAddress, incompatible, invalidCallback, authorizationRejected
     case reauthorize, lockedStorage, unavailable, certificate, unexpectedPage, invalidResponse, redirect, forbidden, notFound
-    case differentInstallation, proofUnavailable, alreadyConnected, offlineLogout, calendarMapping, integrationUnavailable
+    case differentInstallation, proofUnavailable, alreadyConnected, offlineLogout, integrationUnavailable
     case commandUncertain
 
     var errorDescription: String? {
@@ -25,7 +25,6 @@ enum HAError: LocalizedError, Equatable {
         case .proofUnavailable: "Install and enable the Home Live Activities integration on Home Assistant to verify a second address."
         case .alreadyConnected: "This Home Assistant address is already saved."
         case .offlineLogout: "Removed from this iPhone. Home Assistant could not confirm token revocation. Revoke the session in your Home Assistant profile."
-        case .calendarMapping: "Choose a calendar or pickup sensor before checking the schedule."
         case .integrationUnavailable: "Install and enable the Home Live Activities integration on Home Assistant to receive remote Live Activities."
         case .commandUncertain: "Home Assistant did not confirm the command."
         }
@@ -104,45 +103,12 @@ struct HAProfile: Codable, Identifiable, Equatable, Sendable {
     var timeZone: String
     var endpoints: [HAEndpoint]
     var preferredRole: HAAddressRole
-    var mappings = HAMappings()
     /// This phone's Home Live Activities registration on the installation. Not an HA device ID.
     var liveActivityDeviceID: String?
     var liveActivityInstallationID: String?
 
     var orderedEndpoints: [HAEndpoint] {
         endpoints.sorted { $0.role == preferredRole && $1.role != preferredRole }
-    }
-}
-
-struct HAMappings: Codable, Equatable, Sendable {
-    enum WasteSource: String, Codable, CaseIterable, Identifiable, Sendable {
-        case calendars, aggregateSensor
-        var id: Self { self }
-        var title: String { self == .calendars ? "Calendars" : "Pickup sensor" }
-    }
-
-    var wasteSource = WasteSource.calendars
-    var calendars: [WasteKind: String] = [:]
-    var pickupSensor: String?
-    var pickupsAttribute = "pickups"
-    var pickupKeys: [WasteKind: String] = [:]
-    var printerDevice: String?
-    var printerState: String?
-    var printerProgress: String?
-    var printerRemaining: String?
-    var printerPauseScript: String?
-    var printerResumeScript: String?
-    var irrigationDevice: String?
-    var irrigationState: String?
-    var irrigationRemaining: String?
-    var irrigationStopScript: String?
-    var irrigationExtendScript: String?
-
-    static let eligibleWaste: [WasteKind] = [.bio, .residual, .paper, .packaging]
-
-    var watchedIDs: [String] {
-        let waste = wasteSource == .calendars ? Array(calendars.values) : [pickupSensor].compactMap { $0 }
-        return Set(waste + [printerState, printerProgress, printerRemaining, irrigationState, irrigationRemaining].compactMap { $0 }).sorted()
     }
 }
 
