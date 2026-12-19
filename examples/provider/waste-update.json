@@ -2,6 +2,7 @@
   "content_state": {
     "payload": {
       "waste": {
+        "acknowledgementInstallationID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "items": [
           "bio",
           "paper",

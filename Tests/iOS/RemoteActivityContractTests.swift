@@ -31,6 +31,7 @@ struct RemoteActivityContractTests {
         #expect(pickup.items == [.bio, .paper])
         #expect(pickup.packaging == .bin)
         #expect(!pickup.prepared)
+        #expect(pickup.acknowledgementInstallationID == nil)
         // 06:00 in Europe/Ljubljana on the collection day.
         #expect(pickup.readyBy == ISO8601DateFormatter().date(from: "2026-12-21T05:00:00Z"))
     }
@@ -45,6 +46,53 @@ struct RemoteActivityContractTests {
             let swift = try JSONSerialization.jsonObject(with: encoder.encode(decoded))
             #expect(try reencode(swift) == reencode(published), "\(name) content-state round-trips byte for byte")
         }
+    }
+
+    @Test func actionableWasteUsesItsInstallationForTheSchedule() throws {
+        let value = try #require(try aps("waste-update.json")["content-state"])
+        let decoded = try JSONDecoder().decode(HomeActivity.ContentState.self, from: reencode(value))
+        guard case .waste(let pickup) = decoded.payload else {
+            Issue.record("Expected a waste activity")
+            return
+        }
+        let installation = String(repeating: "a", count: 32)
+        #expect(pickup.acknowledgementInstallationID == installation)
+        #expect(pickup.scheduleURL?.absoluteString == "home-live://waste/\(installation)")
+        #expect(decoded.wasteFeedback == nil)
+    }
+
+    @Test @MainActor func acknowledgementChecksAfterAnUncertainWrite() async throws {
+        for confirmed in [true, false] {
+            var commits: [Bool] = []
+            do {
+                let result = try await RemoteActivities.requestAcknowledgement(["lifecycle_id": .string("fixture")]) {
+                    fields, commit in
+                    #expect(fields["lifecycle_id"] == .string("fixture"))
+                    #expect(fields["commit"] == .bool(commit))
+                    commits.append(commit)
+                    if commit { throw HAError.commandUncertain }
+                    return .object(["status": .string(commits.count == 3 && confirmed ? "acknowledged" : "ready")])
+                }
+                #expect(confirmed && result["status"] == .string("acknowledged"))
+            } catch {
+                #expect(!confirmed && error as? HAError == .commandUncertain)
+            }
+            #expect(commits == [false, true, false])
+        }
+    }
+
+    @Test @MainActor func acknowledgementNeverWritesWhenTheInitialCheckIsOffline() async {
+        var commits: [Bool] = []
+        do {
+            _ = try await RemoteActivities.requestAcknowledgement([:]) { _, commit in
+                commits.append(commit)
+                throw HAError.unavailable
+            }
+            Issue.record("Expected an offline error")
+        } catch {
+            #expect(error as? HAError == .unavailable)
+        }
+        #expect(commits == [false])
     }
 
     @Test func customStartDecodesIntoTheGenericLayout() throws {
@@ -122,7 +170,9 @@ struct RemoteActivityContractTests {
         let profile = HAProfile(id: UUID(), name: "Home", version: "2026.12.2", timeZone: "Europe/Ljubljana", endpoints: [], preferredRole: .local)
         var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any])
         object.removeValue(forKey: "liveActivityDeviceID")
+        object.removeValue(forKey: "liveActivityInstallationID")
         let decoded = try JSONDecoder().decode(HAProfile.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.liveActivityDeviceID == nil)
+        #expect(decoded.liveActivityInstallationID == nil)
     }
 }

@@ -51,6 +51,23 @@ home_live_activities:
 
 After editing, call **Home Live Activities: Reload activities** (`home_live_activities.reload`). **List activities** (`home_live_activities.list_activities`) shows each activity's state, what it sent to each phone, and the registered phones with their device IDs. Both are admin actions.
 
+## Test a print with the app in the background
+
+In an approved Home Assistant test instance, add this entry under `home_live_activities.activities`. Substitute the printer's status and progress entity IDs and its actual printing state. Set `devices` to the TestFlight iPhone's registered device ID.
+
+```yaml
+- id: test_print
+  name: 3D print
+  devices: ["<TestFlight iPhone device ID>"]
+  active: "{{ is_state('sensor.printer_status', 'printing') }}"
+  title: 3D print
+  style: progress
+  progress: "{{ states('sensor.printer_progress') }}"
+  status: "{{ states('sensor.printer_status') | title }}"
+```
+
+Configure the provider for production APNs, then sign in once on the TestFlight iPhone and confirm registration in the server's Live Activities section. Return to the Home Screen, lock the iPhone, and use an approved test print or test entities to trigger the transition into `printing`. Check that the activity appears, updates as progress changes, and ends when the printer leaves `printing`. Repeat separately after swiping the app away from the app switcher. Record what the phone displays and the provider result. [Remote delivery setup](remote-live-activities.md)
+
 ## Fields
 
 Every text field can be a Home Assistant template. Templates are rendered again whenever an entity they read changes.

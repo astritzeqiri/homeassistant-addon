@@ -1,7 +1,14 @@
-"""Exercise the connection contract inside a disposable Home Assistant Core container."""
+"""Exercise the connection contract inside a disposable Home Assistant Core container.
+
+    docker run --rm --network none -v "$PWD:/repo:ro" --entrypoint python3 \
+        ghcr.io/home-assistant/home-assistant:2026.11.0 /repo/Tests/homeassistant/run_core_smoke.py
+"""
 
 import asyncio
+from base64 import urlsafe_b64encode
+from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from shutil import copytree
 from tempfile import TemporaryDirectory
 
@@ -11,6 +18,7 @@ from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.core import HomeAssistant
 
 CLIENT_ID = "https://app.example.org/oauth/client.json"
+REPO = Path(__file__).resolve().parents[2]
 
 
 async def open_socket(client, base, access_token):
@@ -26,6 +34,43 @@ async def command(socket, request_id, message_type, **fields):
     result = await socket.receive_json(timeout=10)
     assert result["id"] == request_id
     return result
+
+
+async def test_same_origin_sign_in(hass, client, base, user):
+    provider = hass.auth.get_auth_provider("homeassistant", None)
+    username = "fixture-same-origin"
+    password = token_urlsafe(24)
+    await provider.async_add_auth(username, password)
+    credentials = await provider.async_get_or_create_credentials({"username": username})
+    await hass.auth.async_link_user(user, credentials)
+
+    client_id = base.replace("http://", "https://") + "/home_live_activities_ios"
+    redirect_uri = client_id + "/callback"
+    verifier = token_urlsafe(32)
+    challenge = urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
+    async with client.post(f"{base}/auth/login_flow", json={
+        "client_id": client_id, "redirect_uri": redirect_uri,
+        "handler": ["homeassistant", None], "response_type": "code",
+        "code_challenge": challenge, "code_challenge_method": "S256",
+    }) as response:
+        assert response.status == 200
+        flow_id = (await response.json())["flow_id"]
+    async with client.post(f"{base}/auth/login_flow/{flow_id}", json={
+        "client_id": client_id, "username": username, "password": password,
+    }) as response:
+        assert response.status == 200
+        login = await response.json()
+        assert login["type"] == "create_entry"
+    async with client.post(f"{base}/auth/token", data={
+        "grant_type": "authorization_code", "client_id": client_id,
+        "code": login["result"], "code_verifier": verifier,
+    }) as response:
+        assert response.status == 200
+        refresh_token = (await response.json())["refresh_token"]
+    async with client.post(f"{base}/auth/token", data={
+        "grant_type": "refresh_token", "client_id": client_id, "refresh_token": refresh_token,
+    }) as response:
+        assert response.status == 200
 
 
 async def test_core(config_path):
@@ -55,6 +100,7 @@ async def test_core(config_path):
             async with client.get(f"{base}/.well-known/oauth-authorization-server") as response:
                 assert response.status == 200
                 assert "S256" in (await response.json())["code_challenge_methods_supported"]
+            await test_same_origin_sign_in(hass, client, base, user)
             fields = {"grant_type": "refresh_token", "client_id": CLIENT_ID, "refresh_token": refresh.token}
             async with client.post(f"{base}/auth/token", data=fields) as response:
                 assert response.status == 200
@@ -100,6 +146,7 @@ async def test_core(config_path):
 if __name__ == "__main__":
     with TemporaryDirectory() as working:
         path = Path(working)
-        copytree("/verification-integration", path / "custom_components/home_live_activities", ignore=lambda _, paths: [name for name in paths if name == "__pycache__"])
+        copytree(REPO / "custom_components/home_live_activities", path / "custom_components/home_live_activities",
+                 ignore=lambda _, paths: [name for name in paths if name == "__pycache__"])
         asyncio.run(test_core(path))
         print("Core OAuth metadata, refresh/revocation, authenticated REST, endpoint proof and state streaming passed.")

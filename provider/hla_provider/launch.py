@@ -1,8 +1,10 @@
 """Container entry point for the provider, standalone or as a Home Assistant OS add-on.
 
-As an add-on, Supervisor writes the user's options to /data/options.json and maps the
-add-on's config folder to /config, where the user places the APNs key. Standalone, the
-environment described in provider.env.example is used as is.
+As an add-on, Supervisor writes the options to /data/options.json. The integration sets
+them when it manages the add-on. The APNs key is read from the add-on's config folder
+(/config) when the operator placed it there, otherwise from the private key store in
+/data/apns, which the integration fills through the provider's authenticated upload.
+Standalone, the environment described in provider.env.example is used as is.
 
 Secrets are read while the process still runs as root, then it drops to an unprivileged
 user before it accepts connections.
@@ -18,6 +20,8 @@ from pathlib import Path
 OPTIONS_FILE = Path("/data/options.json")
 CONFIG_DIR = Path("/config")
 TOKEN_FILE = Path("/data/service_token")
+KEY_STORE = Path("/data/apns")
+KEY_STORE_FILE = "AuthKey.p8"
 SERVICE_UID = 10001
 MIN_TOKEN_LENGTH = 32
 
@@ -31,11 +35,12 @@ class OptionsError(ValueError):
 
 
 def environment_from_options(options: dict, *, config_dir: Path = CONFIG_DIR,
-                             token_file: Path = TOKEN_FILE) -> dict[str, str]:
+                             token_file: Path = TOKEN_FILE, key_store: Path = KEY_STORE) -> dict[str, str]:
     """Validate the add-on options and return the provider environment.
 
     The service token is written to ``token_file`` (mode 0600) so the provider reads it
-    as a secret file instead of from the environment.
+    as a secret file instead of from the environment. ``key_store`` holds an uploaded
+    APNs key; a key file in the config folder takes precedence over it.
     """
     environment = options.get("apns_environment")
     if environment not in ("development", "production"):
@@ -65,6 +70,7 @@ def environment_from_options(options: dict, *, config_dir: Path = CONFIG_DIR,
         "HLA_ALLOW_PLAINTEXT_LOOPBACK": "1",
         "HLA_RATE_PER_MINUTE": str(rate),
         "HLA_SERVICE_TOKEN_FILE": str(token_file),
+        "HLA_KEY_STORE_DIR": str(key_store),
     }
     if transport == "apns":
         team_id = str(options.get("apns_team_id", "")).strip()
@@ -78,7 +84,10 @@ def environment_from_options(options: dict, *, config_dir: Path = CONFIG_DIR,
             raise OptionsError("apns_key_file must be a .p8 file name in the add-on config folder")
         key_path = config_dir / key_file
         if not key_path.is_file():
-            raise OptionsError(f"{key_file} was not found in the add-on config folder")
+            key_path = key_store / KEY_STORE_FILE
+        if not key_path.is_file():
+            raise OptionsError(f"{key_file} was not found in the add-on config folder, and no key was uploaded "
+                               "from the integration")
         env.update(APNS_TEAM_ID=team_id, APNS_KEY_ID=key_id, APNS_PRIVATE_KEY_FILE=str(key_path))
 
     token_file.parent.mkdir(parents=True, exist_ok=True)
@@ -87,6 +96,16 @@ def environment_from_options(options: dict, *, config_dir: Path = CONFIG_DIR,
         handle.write(token)
     os.chmod(token_file, 0o600)
     return env
+
+
+def prepare_key_store(key_store: Path = KEY_STORE, uid: int = SERVICE_UID, *, ops=os) -> None:
+    """Create the private key store, owned by the service user so it can save an uploaded key."""
+    key_store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if ops.geteuid() == 0:
+        ops.chown(key_store, uid, uid)
+        for item in key_store.iterdir():
+            ops.chown(item, uid, uid)
+    os.chmod(key_store, 0o700)
 
 
 def drop_privileges(uid: int = SERVICE_UID, *, ops=os) -> bool:
@@ -113,6 +132,7 @@ def main() -> None:
         try:
             options = json.loads(OPTIONS_FILE.read_text())
             os.environ.update(environment_from_options(options))
+            prepare_key_store()
         except (OptionsError, json.JSONDecodeError) as error:
             raise SystemExit(f"Invalid add-on options: {error}") from None
     app, host, port, context = server.from_environment()  # Reads every secret file.

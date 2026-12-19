@@ -25,6 +25,8 @@ from .apns import (EnvelopeError, FixtureSigner, FixtureTransport, HttpxTranspor
                    Sender, validate_envelope)
 
 LOG = logging.getLogger("hla_provider")
+KEY_FILE = "AuthKey.p8"
+MAX_KEY = 4096
 MAX_BODY = 16 * 1024
 ACCEPTED_MEMORY = 1024
 ACCEPTED_TTL = 600
@@ -87,7 +89,32 @@ class Dispatcher:
         return 200, result
 
 
-def application(dispatcher: Dispatcher, *, transport_name: str) -> web.Application:
+def validate_private_key(text: Any) -> str:
+    """Return the PEM if it is an ES256 (P-256) private key, the kind Apple issues for APNs."""
+    if not isinstance(text, str) or len(text) > MAX_KEY or "-----BEGIN PRIVATE KEY-----" not in text:
+        raise ValueError("not_a_p8_key")
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    try:
+        key = load_pem_private_key(text.strip().encode(), password=None)
+    except (ValueError, TypeError):
+        raise ValueError("not_a_p8_key") from None
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or key.curve.name != "secp256r1":
+        raise ValueError("not_an_apns_key")
+    return text.strip() + "\n"
+
+
+def store_private_key(key_store: Path, pem: str) -> None:
+    """Replace the stored key atomically. The file is readable only by the provider."""
+    temporary = key_store / f".{KEY_FILE}.tmp"
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(pem)
+    os.replace(temporary, key_store / KEY_FILE)
+
+
+def application(dispatcher: Dispatcher, *, transport_name: str, key_store: Path | None = None) -> web.Application:
     async def dispatch(request: web.Request) -> web.Response:
         if not dispatcher.authorized(request.headers.get("Authorization")):
             return web.json_response({"outcome": "rejected", "reason": "unauthorized"}, status=401)
@@ -103,11 +130,31 @@ def application(dispatcher: Dispatcher, *, transport_name: str) -> web.Applicati
     async def health(request: web.Request) -> web.Response:
         if not dispatcher.authorized(request.headers.get("Authorization")):
             return web.json_response({"outcome": "rejected", "reason": "unauthorized"}, status=401)
-        return web.json_response({"status": "ok", "environment": dispatcher.environment, "transport": transport_name})
+        body = {"status": "ok", "environment": dispatcher.environment, "transport": transport_name}
+        if key_store is not None:
+            body["apns_key"] = "stored" if (key_store / KEY_FILE).is_file() else "missing"
+        return web.json_response(body)
+
+    async def apns_key(request: web.Request) -> web.Response:
+        # One-time provisioning from the integration. The key is never echoed or logged.
+        if not dispatcher.authorized(request.headers.get("Authorization")):
+            return web.json_response({"outcome": "rejected", "reason": "unauthorized"}, status=401)
+        if key_store is None:
+            return web.json_response({"outcome": "rejected", "reason": "key_store_disabled"}, status=404)
+        try:
+            body = json.loads(await request.read())
+            pem = validate_private_key(body.get("private_key") if isinstance(body, dict) else None)
+        except ValueError as err:
+            reason = str(err) if str(err) in ("not_a_p8_key", "not_an_apns_key") else "invalid_json"
+            return web.json_response({"outcome": "rejected", "reason": reason}, status=400)
+        await asyncio.get_running_loop().run_in_executor(None, store_private_key, key_store, pem)
+        LOG.info("APNs key stored; restart the provider with the apns transport to use it")
+        return web.json_response({"status": "stored"})
 
     app = web.Application(client_max_size=MAX_BODY)
     app.router.add_post("/v1/dispatch", dispatch)
     app.router.add_get("/v1/health", health)
+    app.router.add_post("/v1/apns-key", apns_key)
     return app
 
 
@@ -145,7 +192,8 @@ def from_environment() -> tuple[web.Application, str, int, ssl.SSLContext | None
         context.load_cert_chain(os.environ["HLA_TLS_CERT_FILE"], os.environ["HLA_TLS_KEY_FILE"])
     elif not (os.environ.get("HLA_ALLOW_PLAINTEXT_LOOPBACK") == "1" and _loopback(host)):
         raise SystemExit("HLA_TLS_CERT_FILE is required unless plaintext is explicitly limited to loopback")
-    return application(dispatcher, transport_name=transport_name), host, port, context
+    key_store = Path(os.environ["HLA_KEY_STORE_DIR"]) if os.environ.get("HLA_KEY_STORE_DIR") else None
+    return application(dispatcher, transport_name=transport_name, key_store=key_store), host, port, context
 
 
 def _loopback(host: str) -> bool:

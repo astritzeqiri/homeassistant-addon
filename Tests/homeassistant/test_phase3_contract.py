@@ -98,5 +98,7 @@ class FixtureTests(TestCase):
         loaded = storage.migrate(1, 0, {"installation_id": "0" * 32, "devices": {}, "activities": {}, "waste": {"enabled": False}})
         self.assertEqual(loaded["removed_devices"], {})
         self.assertEqual(loaded["waste"]["start"], "15:00")
+        self.assertEqual(loaded["waste"]["acknowledgement"], "off")
+        self.assertEqual(loaded["waste_acknowledgements"], {})
         with self.assertRaises(ValueError):
             storage.migrate(2, 0, {})

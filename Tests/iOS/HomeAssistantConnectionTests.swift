@@ -12,12 +12,14 @@ struct HomeAssistantConnectionTests {
         }
 
         let now = Date(timeIntervalSince1970: 100)
-        let transaction = try HAOAuthTransaction(origin: origin, configuration: configuration(), now: now)
+        let transaction = try HAOAuthTransaction(origin: origin, now: now)
         let request = try #require(URLComponents(url: transaction.authorizationURL, resolvingAgainstBaseURL: false))
         let query = Dictionary(uniqueKeysWithValues: (request.queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } })
         #expect(query["code_challenge_method"] == "S256")
+        #expect(query["client_id"] == "https://home.example.org/home_live_activities_ios")
+        #expect(query["redirect_uri"] == "https://home.example.org/home_live_activities_ios/callback")
         let state = try #require(query["state"])
-        let callback = try #require(URL(string: "https://app.example.org/oauth/callback?state=\(state)&code=fixture-code"))
+        let callback = try #require(URL(string: "https://home.example.org/home_live_activities_ios/callback?state=\(state)&code=fixture-code"))
         let fields = try transaction.exchangeFields(callback: callback, now: now)
         let verifier = try #require(fields["code_verifier"])
         let digest = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
@@ -26,53 +28,70 @@ struct HomeAssistantConnectionTests {
         #expect(fields["code"] == "fixture-code")
         #expect(fields["redirect_uri"] == nil)
         #expect(throws: HAError.invalidCallback) { try transaction.exchangeFields(callback: callback, now: now.addingTimeInterval(601)) }
-        for prefix in ["https://other.example.org/oauth/callback", "https://app.example.org/oauth/%63allback", "https://app.example.org:8123/oauth/callback"] {
+        for prefix in ["https://other.example.org/home_live_activities_ios/callback", "https://home.example.org/home_live_activities_ios/%63allback", "https://home.example.org:8123/home_live_activities_ios/callback"] {
             let wrong = try #require(URL(string: "\(prefix)?state=\(state)&code=fixture-code"))
             #expect(throws: HAError.invalidCallback) { try transaction.exchangeFields(callback: wrong, now: now) }
         }
         for tail in ["state=wrong&code=x", "state=\(state)&state=\(state)&code=x", "state=\(state)&code=x&code=y"] {
-            let wrong = try #require(URL(string: "https://app.example.org/oauth/callback?\(tail)"))
+            let wrong = try #require(URL(string: "https://home.example.org/home_live_activities_ios/callback?\(tail)"))
             #expect(throws: HAError.invalidCallback) { try transaction.exchangeFields(callback: wrong, now: now) }
         }
     }
 
     @Test func requiresS256AndSameOriginMetadata() async throws {
         let origin = try HAOrigin("https://home.example.org:8123")
-        let config = try configuration()
         let good = HATransport { _ in Self.metadata(host: "home.example.org:8123", s256: true) }
-        let transaction = try await good.prepareOAuth(origin: origin, configuration: config)
-        #expect(transaction.authorizationURL.host == "home.example.org")
+        let transaction = try await good.prepareOAuth(origin: origin)
+        #expect(transaction.callback.absoluteString == "https://home.example.org:8123/home_live_activities_ios/callback")
+        let relative = HATransport { _ in Self.metadata(authorization: "/auth/authorize", token: "/auth/token", s256: true) }
+        let relativeTransaction = try await relative.prepareOAuth(origin: origin)
+        #expect(relativeTransaction.authorizationURL.host == "home.example.org")
+        #expect(relativeTransaction.authorizationURL.port == 8123)
         let old = HATransport { _ in Self.metadata(host: "home.example.org:8123", s256: false) }
-        await #expect(throws: HAError.incompatible) { try await old.prepareOAuth(origin: origin, configuration: config) }
+        await #expect(throws: HAError.incompatible) { try await old.prepareOAuth(origin: origin) }
         let wrong = HATransport { _ in Self.metadata(host: "other.example.org:8123", s256: true) }
-        await #expect(throws: HAError.invalidResponse) { try await wrong.prepareOAuth(origin: origin, configuration: config) }
+        await #expect(throws: HAError.invalidResponse) { try await wrong.prepareOAuth(origin: origin) }
+        for endpoint in ["//other.example.org/auth/token", "/auth/token?extra=1", "/auth/other", "/auth/%74oken"] {
+            let invalid = HATransport { _ in Self.metadata(authorization: "/auth/authorize", token: endpoint, s256: true) }
+            await #expect(throws: HAError.invalidResponse) { try await invalid.prepareOAuth(origin: origin) }
+        }
     }
 
     @Test func refreshCoalescesAndCredentialsStayOnTheirOrigin() async throws {
         let fixture = try Fixture()
-        let config = try configuration()
         let router = OAuthFixtureTransport()
         let client = fixture.client(router)
-        async let first = client.request(fixture.local, configuration: config, path: "/api/config")
-        async let second = client.request(fixture.local, configuration: config, path: "/api/config")
+        async let first = client.request(fixture.local, path: "/api/config")
+        async let second = client.request(fixture.local, path: "/api/config")
         let (one, two) = try await (first, second)
         #expect(one.status == 200 && two.status == 200)
-        _ = try await client.request(fixture.remote, configuration: config, path: "/api/config")
+        _ = try await client.request(fixture.remote, path: "/api/config")
         let mismatch = HAEndpoint(id: fixture.local.id, origin: fixture.remote.origin, role: .local, needsSignIn: false)
-        await #expect(throws: HAError.reauthorize) { try await client.request(mismatch, configuration: config, path: "/api/config") }
+        await #expect(throws: HAError.reauthorize) { try await client.request(mismatch, path: "/api/config") }
         let observed = await router.calls
         #expect(observed.filter { $0 == "home.example.org:/auth/token" }.count == 1)
         #expect(observed.filter { $0 == "remote.example.org:/auth/token" }.count == 1)
         #expect(observed.filter { $0.hasSuffix(":/api/config") }.count == 3)
     }
 
+    @Test func hostedClientSessionsCanBeReauthorizedWithoutLosingTheirProfile() async throws {
+        let fixture = try Fixture(useHostedClient: true)
+        let router = OAuthFixtureTransport()
+        let client = fixture.client(router)
+        let profiles = try await client.profiles()
+        #expect(profiles.first?.endpoints.map(\.needsSignIn) == [true, true])
+        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, path: "/api/config") }
+        #expect(await router.calls.isEmpty)
+        try await client.forget(profile: try #require(profiles.first?.id))
+        #expect(await router.calls.count == 2)
+    }
+
     @Test func retriesOneUnauthorizedReadAndThenRequiresSignIn() async throws {
         let fixture = try Fixture()
-        let config = try configuration()
         let router = OAuthFixtureTransport(apiStatus: 401)
         let client = fixture.client(router)
-        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, configuration: config, path: "/api/config") }
-        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, configuration: config, path: "/api/config") }
+        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, path: "/api/config") }
+        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, path: "/api/config") }
         let observed = await router.calls
         #expect(observed.count == 4)
         let profiles = try await client.profiles()
@@ -83,8 +102,7 @@ struct HomeAssistantConnectionTests {
         let fixture = try Fixture()
         let router = OAuthFixtureTransport(apiStatus: 302)
         let client = fixture.client(router)
-        let config = try configuration()
-        await #expect(throws: HAError.redirect) { try await client.request(fixture.local, configuration: config, path: "/api/config") }
+        await #expect(throws: HAError.redirect) { try await client.request(fixture.local, path: "/api/config") }
         let observed = await router.calls
         #expect(observed == ["home.example.org:/auth/token", "home.example.org:/api/config"])
     }
@@ -98,17 +116,15 @@ struct HomeAssistantConnectionTests {
         #expect(try await client.profiles().isEmpty)
         let observed = await router.calls
         #expect(observed == ["home.example.org:/auth/revoke", "remote.example.org:/auth/revoke"])
-        let config = try configuration()
-        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, configuration: config, path: "/api/config") }
+        await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, path: "/api/config") }
     }
 
     @Test func rejectedRefreshIsRemovedAndDoesNotLoop() async throws {
         let fixture = try Fixture()
         let router = OAuthFixtureTransport(rejectRefresh: true)
         let client = fixture.client(router)
-        let config = try configuration()
         for _ in 0..<2 {
-            await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, configuration: config, path: "/api/config") }
+            await #expect(throws: HAError.reauthorize) { try await client.request(fixture.local, path: "/api/config") }
         }
         let observed = await router.calls
         #expect(observed == ["home.example.org:/auth/token"])
@@ -142,13 +158,13 @@ struct HomeAssistantConnectionTests {
         #expect(HAReadAPI.pickupDay("2026-02-31", calendar: calendar) == nil)
     }
 
-    private func configuration() throws -> HAOAuthConfiguration {
-        try HAOAuthConfiguration(clientID: "https://app.example.org/oauth/client.json", callback: "https://app.example.org/oauth/callback")
+    private static func metadata(host: String, s256: Bool) -> HAHTTPResponse {
+        metadata(authorization: "https://\(host)/auth/authorize", token: "https://\(host)/auth/token", s256: s256)
     }
 
-    private static func metadata(host: String, s256: Bool) -> HAHTTPResponse {
+    private static func metadata(authorization: String, token: String, s256: Bool) -> HAHTTPResponse {
         HAHTTPResponse(status: 200, data: Data("""
-        {"authorization_endpoint":"https://\(host)/auth/authorize","token_endpoint":"https://\(host)/auth/token","code_challenge_methods_supported":["\(s256 ? "S256" : "plain")"]}
+        {"authorization_endpoint":"\(authorization)","token_endpoint":"\(token)","code_challenge_methods_supported":["\(s256 ? "S256" : "plain")"]}
         """.utf8))
     }
 
@@ -159,9 +175,13 @@ private struct Fixture {
     let local: HAEndpoint
     let remote: HAEndpoint
 
-    init() throws {
-        local = HAEndpoint(id: UUID(), origin: try HAOrigin("https://home.example.org"), role: .local, needsSignIn: false)
-        remote = HAEndpoint(id: UUID(), origin: try HAOrigin("https://remote.example.org"), role: .remote, needsSignIn: false)
+    init(useHostedClient: Bool = false) throws {
+        let localOrigin = try HAOrigin("https://home.example.org")
+        let remoteOrigin = try HAOrigin("https://remote.example.org")
+        local = HAEndpoint(id: UUID(), origin: localOrigin, role: .local, needsSignIn: false,
+                           oauthClientID: useHostedClient ? nil : localOrigin.oauthClientID)
+        remote = HAEndpoint(id: UUID(), origin: remoteOrigin, role: .remote, needsSignIn: false,
+                            oauthClientID: useHostedClient ? nil : remoteOrigin.oauthClientID)
     }
 
     func client(_ router: OAuthFixtureTransport) -> HAClient {
@@ -195,7 +215,10 @@ private actor OAuthFixtureTransport {
         }
         if url.path == "/auth/token" {
             let fields = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
-            guard fields.contains("refresh_token=fixture-\(suffix)") else { throw HAError.differentInstallation }
+            guard fields.contains("refresh_token=fixture-\(suffix)"),
+                  fields.contains("client_id=https%3A%2F%2F\(host)%2Fhome_live_activities_ios") else {
+                throw HAError.differentInstallation
+            }
             try await Task.sleep(for: .milliseconds(50))
             if rejectRefresh { return HAHTTPResponse(status: 400, data: Data(#"{"error":"invalid_grant"}"#.utf8)) }
             return HAHTTPResponse(status: 200, data: Data("""

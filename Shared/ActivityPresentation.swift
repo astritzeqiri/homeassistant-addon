@@ -166,6 +166,8 @@ struct ActivityCard: View {
     var liveDemoID: UUID?
     var showPreviewActions = false
     var expanded = false
+    var remoteWasteID: UUID?
+    var wasteFeedback: WasteAcknowledgementFeedback?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -206,6 +208,9 @@ struct ActivityCard: View {
                 controls(for: liveDemoID)
             } else if showPreviewActions {
                 controls(for: nil)
+            } else if let remoteWasteID, case .waste(let pickup) = payload,
+                      pickup.acknowledgementInstallationID != nil {
+                wasteControls(for: remoteWasteID, pickup: pickup)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,6 +234,24 @@ struct ActivityCard: View {
 
     private func controls(for lifecycleID: UUID?) -> some View {
         ActivityControls(kind: payload.kind, actions: stale ? [] : payload.actions, lifecycleID: lifecycleID, accent: accent)
+    }
+
+    @ViewBuilder private func wasteControls(for lifecycleID: UUID, pickup: WastePickup) -> some View {
+        if !stale && !pickup.prepared {
+            if let wasteFeedback {
+                Text(wasteFeedback.message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if wasteFeedback != .closed && wasteFeedback != .changed {
+                Button(intent: WasteAcknowledgementIntent(lifecycleID: lifecycleID, kinds: pickup.items)) {
+                    Label("Bins are out", systemImage: "checkmark")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(accent)
+            }
+        }
     }
 }
 

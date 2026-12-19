@@ -1,0 +1,5 @@
+# Makes this repository a Home Assistant add-on repository. Supervisor finds the
+# provider add-on in provider/config.yaml. The integration adds this repository
+# itself when the operator chooses to install the push provider.
+name: Home Live Activities
+url: https://github.com/astritzeqiri/homeassistant-addon

@@ -1,10 +1,12 @@
 """Phase 3 waste schedule: 15:00-23:00 window in the HA time zone, combining and exclusions."""
 
-from datetime import date, datetime, timezone
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
-from harness import USER, make, registered, run, storage, waste
+from harness import USER, engine_module, make, registered, run, storage, waste
 
 ZONE = "Europe/Ljubljana"
 Pickup = waste.Pickup
@@ -172,3 +174,83 @@ class ReconcileTests(TestCase):
     def test_glass_only_day_sends_nothing(self):
         self.tick("2026-12-20T16:00:00+01:00", pickups=[Pickup("glass", TOMORROW)])
         self.assertEqual(self.events(), [])
+
+    def test_acknowledgement_is_authorized_fresh_and_persistent(self):
+        async def exercise():
+            cfg = config(self.device, acknowledgement="update")
+            self.engine.data["waste"] = cfg
+            self.clock.now = at("2026-12-20T16:00:00+01:00")
+            await waste.reconcile(self.engine, cfg, COMBINED, self.clock.now, ZONE)
+            record = self.engine.record(self.device, "waste:2026-12-21")
+            ids = (self.device, self.engine.installation_id, record["lifecycle_id"])
+            other_device = await registered(self.engine)
+            await self.engine.associate(USER, self.device, ids[2], activitykit_id="k", token="cd" * 32, state="active")
+            self.clock.advance(seconds=2)
+            current = waste.plan(self.clock.now, ZONE, COMBINED, cfg)
+
+            async def submit(*, user=USER, binding=ids, displayed=current.items,
+                             eligible=current.items, commit=True, seconds=15, save=None):
+                return await self.engine.acknowledge_waste(
+                    user, *binding, displayed, current.collection_date, eligible, current.window_end,
+                    expires_at=self.clock.now + timedelta(seconds=seconds), commit=commit, save_acknowledgement=save)
+
+            with self.assertRaises(waste.ContractError):
+                await submit(user="other-user")
+            for binding in ((other_device, *ids[1:]), (ids[0], "a" * 32, ids[2]), (*ids[:2], "0" * 36)):
+                self.assertEqual((await submit(binding=binding))["status"], "closed")
+            self.assertEqual((await submit(eligible=None))["status"], "source_unavailable")
+            self.assertEqual((await submit(eligible=("bio",)))["status"], "changed")
+            self.assertEqual((await submit(displayed=("bio",)))["status"], "changed")
+            self.assertEqual((await submit(seconds=0))["status"], "timed_out")
+            self.assertEqual((await submit(commit=False))["status"], "ready")
+            async def fail_save():
+                raise OSError("fixture disk unavailable")
+
+            with self.assertRaises(OSError):
+                await submit(save=fail_save)
+            self.assertEqual(self.engine.data["waste_acknowledgements"], {})
+
+            self.assertEqual(await asyncio.gather(submit(), submit()), [
+                {"status": "acknowledged", "presentation": "update"},
+                {"status": "acknowledged", "presentation": "update"},
+            ])
+            self.assertEqual(self.engine.data["waste_acknowledgements"], {TOMORROW.isoformat(): ["bio", "paper"]})
+            self.assertEqual(sum(event["status"] == "waste_acknowledged" for event in record["history"]), 1)
+
+            reloaded = storage.normalize(json.loads(json.dumps(self.engine.data)))
+            self.engine = engine_module.Engine(reloaded, self.provider, "development", clock=self.clock)
+            self.assertEqual((await submit(commit=False))["status"], "acknowledged")
+            await waste.reconcile(self.engine, cfg, COMBINED, self.clock.now, ZONE)
+            self.assertEqual(self.events(), ["start", "update"])
+            self.assertTrue(self.provider.pushes[-1]["content-state"]["payload"]["waste"]["prepared"])
+            self.clock.now = current.window_end
+            self.assertEqual((await submit())["status"], "closed")
+
+            self.clock.now = at("2026-12-27T16:00:00+01:00")
+            next_week = await waste.reconcile(self.engine, cfg, COMBINED, self.clock.now, ZONE)
+            self.assertFalse(next_week["prepared"])
+            self.assertEqual(next_week["items"], ["residual"])
+
+        run(exercise())
+
+    def test_end_mode_allows_new_bins_and_shares_existing_acknowledgement(self):
+        cfg = config(self.device, acknowledgement="end")
+        self.engine.data["waste"] = cfg
+        self.tick("2026-12-20T15:00:00+01:00", cfg)
+        self.associate()
+        record = self.engine.record(self.device, "waste:2026-12-21")
+        result = run(self.engine.acknowledge_waste(
+            USER, self.device, self.engine.installation_id, record["lifecycle_id"],
+            ("bio", "paper"), TOMORROW, ("bio", "paper"), at("2026-12-20T23:00:00+01:00"),
+            expires_at=self.clock.now + timedelta(seconds=15), commit=True))
+        self.assertEqual(result, {"status": "acknowledged", "presentation": "end"})
+        self.assertTrue(self.tick("2026-12-20T15:01:00+01:00", cfg)["prepared"])
+        self.assertEqual(self.events(), ["start", "end"])
+        self.assertTrue(self.provider.pushes[-1]["content-state"]["payload"]["waste"]["prepared"])
+
+        other = run(registered(self.engine))
+        self.assertFalse(self.tick("2026-12-20T15:02:00+01:00", config(other, acknowledgement="end"))["active"])
+        self.assertEqual(self.events(), ["start", "end"])
+        self.assertTrue(self.tick("2026-12-20T15:03:00+01:00", cfg, COMBINED + [Pickup("packaging", TOMORROW)])["active"])
+        self.assertEqual(self.events(), ["start", "end", "start"])
+        self.assertNotEqual(self.provider.pushes[-1]["attributes"]["lifecycleID"], record["lifecycle_id"])

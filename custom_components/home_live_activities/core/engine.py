@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from secrets import token_hex
 from typing import Any
 from uuid import uuid4
@@ -250,7 +250,7 @@ class Engine:
             record = self.data["activities"].get(key)
             if record and request.request_id and request.request_id in record["request_ids"]:
                 return self._result(record, "duplicate")
-            if record and record["phase"] in TERMINAL_PHASES:
+            if record and record["phase"] in (*TERMINAL_PHASES, "ending"):
                 # A finished business key is never reopened, so a late retry cannot
                 # resurrect yesterday's reminder. A new key starts a new activity.
                 return self._result(record, "rejected", "ended")
@@ -358,6 +358,61 @@ class Engine:
 
     def record(self, device_id: str, activity_key: str) -> dict[str, Any] | None:
         return self.data["activities"].get(scope(device_id, activity_key))
+
+    async def acknowledge_waste(
+        self, user_id: str, device_id: str, installation_id: str, lifecycle_id: str,
+        displayed: tuple[str, ...], collection: date, eligible: tuple[str, ...] | None,
+        window_end: datetime, *, expires_at: datetime, commit: bool,
+        save_acknowledgement: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, str]:
+        """Check or record the selected household bins. Union by date and kind is idempotent."""
+        async with self._lock:
+            self._device(user_id, device_id)
+            config = self.data["waste"]
+            mode = config["acknowledgement"]
+            if (installation_id != self.installation_id or not config["enabled"]
+                    or config["device_id"] != device_id or mode == "off"):
+                return {"status": "closed"}
+            record = next((item for item in self._records(device_id)
+                           if item["lifecycle_id"] == lifecycle_id.upper() and item["activity_type"] == "waste"), None)
+            if record is None:
+                return {"status": "closed"}
+            day = collection.isoformat()
+            state = record["content_state"]["payload"]["waste"]
+            now = self._clock()
+            if now >= expires_at:
+                return {"status": "timed_out"}
+            if (state.get("acknowledgementInstallationID") != installation_id
+                    or record["content"]["collection_date"] != day
+                    or now >= min(window_end, contract.parse_utc(record["deadline"], "deadline"))):
+                return {"status": "closed"}
+            if eligible is None:
+                return {"status": "source_unavailable"}
+            if not displayed or displayed != eligible or list(displayed) != state["items"]:
+                return {"status": "changed"}
+
+            ledger = self.data["waste_acknowledgements"]
+            prior = set(ledger.get(day, ()))
+            if prior.issuperset(displayed):
+                return {"status": "acknowledged", "presentation": mode}
+            if record["phase"] != "active":
+                return {"status": "closed"}
+            if not commit:
+                return {"status": "ready"}
+
+            cutoff = (collection - timedelta(days=30)).isoformat()
+            updated = {key: items for key, items in ledger.items() if cutoff <= key <= day}
+            updated[day] = [kind for kind in contract.WASTE_KINDS if kind in prior or kind in displayed]
+            self.data["waste_acknowledgements"] = updated
+            history = record["history"]
+            record["history"] = (history + [{"at": contract.iso(now), "status": "waste_acknowledged"}])[-HISTORY_LIMIT:]
+            try:
+                await (save_acknowledgement or self._persist)()
+            except (Exception, asyncio.CancelledError):
+                self.data["waste_acknowledgements"] = ledger
+                record["history"] = history
+                raise
+            return {"status": "acknowledged", "presentation": mode}
 
     # Internals --------------------------------------------------------------
 

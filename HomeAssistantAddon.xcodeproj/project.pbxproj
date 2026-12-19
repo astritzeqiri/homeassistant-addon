@@ -16,6 +16,8 @@
 		2089E5DEB630699D75F4EDBA /* HAReadAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA377B1008E2D91472C7919 /* HAReadAPI.swift */; };
 		28E3D668EDBD4A68B99A7CE9 /* HADiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29630E29C95D137C6FC7937D /* HADiscovery.swift */; };
 		2ADA910FAAF983AB7899155D /* HATransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26FB0E14222B6B260BDCCEC /* HATransport.swift */; };
+		305A5B3A9EA514FF10074401 /* WasteScheduleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1045AEFD54D87DD69E9FEC3D /* WasteScheduleView.swift */; };
+		438A487FA778D30BB191F987 /* WasteAcknowledgementIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EAC55CE3AA757889B379C2E /* WasteAcknowledgementIntent.swift */; };
 		4589920D1F64E55452925281 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E67FC7BC380B88525EC593 /* RootView.swift */; };
 		729E4E8C4C13566AE76E2135 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DE593B14E0E7F7C907C96525 /* Assets.xcassets */; };
 		7BB60A228FA2D6D00E979FDE /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B8E55BD0CC8011E05523CC51 /* PrivacyInfo.xcprivacy */; };
@@ -25,6 +27,7 @@
 		940F81F87E44176C043C23D9 /* ActivityPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AFC08475DBC20CFC5219579 /* ActivityPresentation.swift */; };
 		977A570403B42953DEB5E49A /* HASecureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9957A3CE48EDF249CAFB504 /* HASecureStore.swift */; };
 		9B14439564BE290F9BD04778 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAC897522EA49A17FBEC2E0E /* Theme.swift */; };
+		9C7D1D8E6A5A256A85CD3999 /* WasteAcknowledgementIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EAC55CE3AA757889B379C2E /* WasteAcknowledgementIntent.swift */; };
 		AAA7780F46BD9E0515B9EC9E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CDCF70533603146537332026 /* Assets.xcassets */; };
 		B2ED8546ED3C3A04F656EFD4 /* HABrowserLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B096C8DE1D12A601A4F1916 /* HABrowserLogin.swift */; };
 		B9C113A2243A3A651BE3067F /* RemoteActivitiesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B95950DC9D9A9A31035F02 /* RemoteActivitiesSection.swift */; };
@@ -76,8 +79,8 @@
 		0AFC08475DBC20CFC5219579 /* ActivityPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityPresentation.swift; sourceTree = "<group>"; };
 		0B096C8DE1D12A601A4F1916 /* HABrowserLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HABrowserLogin.swift; sourceTree = "<group>"; };
 		0CEF955179811F25657875D6 /* DemoActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoActivities.swift; sourceTree = "<group>"; };
+		1045AEFD54D87DD69E9FEC3D /* WasteScheduleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WasteScheduleView.swift; sourceTree = "<group>"; };
 		29630E29C95D137C6FC7937D /* HADiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HADiscovery.swift; sourceTree = "<group>"; };
-		2AEBBCCC1E6E45DB0A376EA2 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		3C7981A1B51E8EC268DFB6C0 /* HomeAssistantAddonTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HomeAssistantAddonTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4EA377B1008E2D91472C7919 /* HAReadAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HAReadAPI.swift; sourceTree = "<group>"; };
 		4F94D434DCB36FA33F870259 /* HAClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HAClient.swift; sourceTree = "<group>"; };
@@ -85,6 +88,7 @@
 		58B8F6D16E9467C1CE38CF07 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5F99E65D530AB19856760F81 /* HAOAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HAOAuth.swift; sourceTree = "<group>"; };
 		7929BFF5792769491BCB4706 /* RemoteActivityContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActivityContractTests.swift; sourceTree = "<group>"; };
+		7EAC55CE3AA757889B379C2E /* WasteAcknowledgementIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WasteAcknowledgementIntent.swift; sourceTree = "<group>"; };
 		8AFED10E6C3CB41D32903774 /* DemoActivityIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoActivityIntent.swift; sourceTree = "<group>"; };
 		8B375576855C61645A8D5407 /* HomeActivitiesWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeActivitiesWidget.swift; sourceTree = "<group>"; };
 		94B339A0381AFE0AF0B25B85 /* HomeAssistantAddonWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = HomeAssistantAddonWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -116,6 +120,7 @@
 				CDCF70533603146537332026 /* Assets.xcassets */,
 				8AFED10E6C3CB41D32903774 /* DemoActivityIntent.swift */,
 				EED3DDE8D0677E4FE5E313AE /* HomeActivity.swift */,
+				7EAC55CE3AA757889B379C2E /* WasteAcknowledgementIntent.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -125,6 +130,7 @@
 			children = (
 				5086EEB58339955BD03156B9 /* RemoteActivities.swift */,
 				C0B95950DC9D9A9A31035F02 /* RemoteActivitiesSection.swift */,
+				1045AEFD54D87DD69E9FEC3D /* WasteScheduleView.swift */,
 			);
 			path = LiveActivities;
 			sourceTree = "<group>";
@@ -144,14 +150,6 @@
 				476DCF9D4810C74DF127C9AF /* LiveActivities */,
 			);
 			path = HomeAssistantAddon;
-			sourceTree = "<group>";
-		};
-		6F6FF61140BBEE0A6800CD48 /* Config */ = {
-			isa = PBXGroup;
-			children = (
-				2AEBBCCC1E6E45DB0A376EA2 /* App.xcconfig */,
-			);
-			path = Config;
 			sourceTree = "<group>";
 		};
 		76DC90C13317BFA6961EF2D9 /* Products */ = {
@@ -184,7 +182,6 @@
 		D79109FF73301C5AE5870B76 = {
 			isa = PBXGroup;
 			children = (
-				6F6FF61140BBEE0A6800CD48 /* Config */,
 				64F39A6FAAF31A690720D4A4 /* HomeAssistantAddon */,
 				E72707948821ABABE4BD5BF2 /* HomeAssistantAddonWidgets */,
 				115F079D865D560392671062 /* Shared */,
@@ -362,6 +359,7 @@
 				CC854DDF6F1911ED2A5E0367 /* DemoActivityIntent.swift in Sources */,
 				1702916AB3B0D88C497DE136 /* HomeActivitiesWidget.swift in Sources */,
 				19F60E75B1A4A35DEBABFE48 /* HomeActivity.swift in Sources */,
+				9C7D1D8E6A5A256A85CD3999 /* WasteAcknowledgementIntent.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -390,6 +388,8 @@
 				B9C113A2243A3A651BE3067F /* RemoteActivitiesSection.swift in Sources */,
 				4589920D1F64E55452925281 /* RootView.swift in Sources */,
 				9B14439564BE290F9BD04778 /* Theme.swift in Sources */,
+				438A487FA778D30BB191F987 /* WasteAcknowledgementIntent.swift in Sources */,
+				305A5B3A9EA514FF10074401 /* WasteScheduleView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -444,7 +444,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -488,9 +488,9 @@
 		};
 		5020EC39C679F1FD3F639B72 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 2AEBBCCC1E6E45DB0A376EA2 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -567,9 +567,9 @@
 		};
 		D8DD71B0B26EDF66DB3BB430 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 2AEBBCCC1E6E45DB0A376EA2 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/App.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -626,7 +626,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

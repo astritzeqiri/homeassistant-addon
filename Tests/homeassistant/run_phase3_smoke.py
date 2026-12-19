@@ -183,15 +183,45 @@ async def test_core(config_path):
             assert persisted["activities"][0]["update_token"] == "registered"
             assert events() == ["start", "update"], "restart does not resend"
 
+            command = {"device_id": device, "installation_id": registered["installation_id"],
+                       "lifecycle_id": lifecycle, "items": ["bio", "paper", "packaging"]}
+            assert (await phone("waste/acknowledge", **command, commit=True))["result"] == {"status": "closed"}
+            enabled = await operator("waste/configure", config={"device_id": device, "acknowledgement": "update"})
+            assert enabled["result"]["acknowledgement"] == "update"
+            assert events() == ["start", "update", "update"]
+            assert not (await stranger("waste/acknowledge", **command, commit=True))["success"]
+            misplaced = await phone("waste/acknowledge", **{**command, "installation_id": "0" * 32}, commit=True)
+            assert misplaced["result"] == {"status": "closed"}
+            stale = await phone("waste/acknowledge", **{**command, "items": ["bio", "paper"]}, commit=True)
+            assert stale["result"] == {"status": "changed"}
+            bad = await phone("waste/acknowledge", **{**command, "items": ["bogus"]}, commit=True)
+            assert not bad["success"]
+            assert (await phone("waste/acknowledge", **command, commit=False))["result"] == {"status": "ready"}
+            assert (await phone("waste/acknowledge", **command, commit=True))["result"] == {
+                "status": "acknowledged", "presentation": "update"}
+            async with asyncio.timeout(5):
+                while len(events()) < 4:
+                    await asyncio.sleep(0.05)
+            assert events() == ["start", "update", "update", "update"]
+            assert transport.requests[-1]["body"]["aps"]["content-state"]["payload"]["waste"]["prepared"]
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            for commit in (False, True):
+                assert (await phone("waste/acknowledge", **command, commit=commit))["result"]["status"] == "acknowledged"
+
+            presentation = await operator("waste/configure", config={"device_id": device, "acknowledgement": "end"})
+            assert presentation["result"]["prepared"] and not presentation["result"]["active"]
+            assert events() == ["start", "update", "update", "update", "end"]
+            assert transport.requests[-1]["body"]["aps"]["dismissal-date"] > 0
+
             off = await operator("waste/configure", config={**waste_config, "enabled": False})
             assert not off["result"]["active"]
-            assert events() == ["start", "update", "end"]
-            assert transport.requests[-1]["body"]["aps"]["dismissal-date"] > 0
+            assert events() == ["start", "update", "update", "update", "end"]
 
             late = await call(hass, "update", {"device_id": device, "activity_key": key, "content": content})
             assert (late["status"], late["reason"]) == ("rejected", "ended")
             await operator("waste/configure", config=waste_config)
-            assert events() == ["start", "update", "end"], "a finished collection is not restarted"
+            assert events() == ["start", "update", "update", "update", "end"], "a finished collection is not restarted"
             ended = (await phone("activity/associate", device_id=device, lifecycle_id=lifecycle,
                                  activitykit_id="fixture-activity", token=UPDATE, state="active"))["result"]
             assert ended["status"] == "ended"

@@ -5,7 +5,7 @@
 
 ## Decision
 
-Build a native SwiftUI app and a WidgetKit extension, backed by a `home_live_activities` HA custom integration and a **single self-hosted APNs provider**. Ship the provider as a private Docker service first, with optional Home Assistant app packaging after the waste slice works. Target one household and personal development signing followed by internal TestFlight. The model scopes data by HA installation and recipient so it can accommodate more phones later.
+Build a native SwiftUI app and a WidgetKit extension, backed by a `home_live_activities` HA custom integration and a **single self-hosted APNs provider**. Ship the provider as a private Docker service first. On Home Assistant OS it is an add-on that the integration installs, configures, starts and health-checks through Supervisor, from this repository's add-on repository (see [managed provider setup](#managed-provider-setup)). Target one household and personal development signing followed by internal TestFlight. The model scopes data by HA installation and recipient so it can accommodate more phones later.
 
 | Delivery option | Tradeoff | Decision |
 | --- | --- | --- |
@@ -41,18 +41,18 @@ HA reaches the provider over a private HTTPS link with certificate verification.
 
 | Credential or data | Owner and handling |
 | --- | --- |
-| HA user password and MFA | Entered on HA's login page in `ASWebAuthenticationSession`. |
+| HA user password and MFA | Entered on HA's login page in an ephemeral `WKWebView`. |
 | OAuth state, PKCE verifier, and authorization code | App memory for one short-lived sign-in attempt. Use system-provided randomness and hashing. Require an exact callback origin and path, consume the transaction once, validate returned state, and exchange the code on the original verified HTTPS HA origin. |
 | HA refresh and access tokens | Store each endpoint's refresh token in app-only, device-bound Keychain using After First Unlock so a permitted background token sync can work after the first unlock. Keep access tokens transient and honor server expiry. Until first unlock, token upload waits. User action execution still follows the surface's authentication and unlock requirement. |
 | Installation and device binding | HA generates an installation identifier and device record scoped to the authenticated user. Require authenticated ownership checks for writes. Treat HA entity IDs, device records, business keys, and ActivityKit IDs as distinct identifiers. |
 | ActivityKit push tokens | App obtains them from ActivityKit and uploads them to the bound HA record over authenticated HTTPS. HA stores the active token generation by environment and scope; the provider receives only the token required for a dispatch. Redact from logs, diagnostics, and screenshots. |
-| Provider service credential and APNs key | HA and the provider hold the service credential. The separately mounted APNs key, key ID and team settings belong in the provider. Use Apple provider-token authentication through a maintained library, and rotate secrets through the operator's secret store. |
+| Provider service credential and APNs key | HA and the provider hold the service credential. With the managed add-on, the integration generates it and writes it to the add-on options through Supervisor. The APNs key, key ID and team settings belong in the provider. The operator pastes the key once into the integration's options flow, which relays it over loopback to the provider's authenticated key store without saving it; a key mounted by the operator still takes precedence. Use Apple provider-token authentication through a maintained library, and rotate secrets through the operator's secret store. |
 
 [HA authentication and token revocation](https://contributors.home-assistant.io/core/internals/auth-api/), [Apple Keychain accessibility](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly.md), [APNs authentication](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
 
 ### Browser login and endpoint profiles
 
-Use a developer-controlled HTTPS host with exact URLs such as `https://app.example.org/oauth/client.json` and `https://app.example.org/oauth/callback`. Host the client-ID JSON at a direct HTTPS 200 response using its exact URL as `client_id` and list the absolute callback in `redirect_uris`. A same-host and same-port callback follows HA's default origin rule. HA can discover a declared cross-origin callback from the same client-ID document if that becomes necessary. Register the associated HTTPS host with Xcode's `webcredentials` entitlement and publish the matching app identifier in the host's Apple association file. Keep the website static and keep authentication codes out of access logs. [HA client ID rules](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id), [Apple HTTPS callback](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:)?language=objc), [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains.md)
+Use the confirmed Home Assistant HTTPS origin for the OAuth client ID and callback, with the paths `/home_live_activities_ios` and `/home_live_activities_ios/callback`. The app opens the Home Assistant sign-in page in a nonpersistent web view, blocks navigation to other origins, and intercepts the exact callback before requesting it. PKCE S256 and one-time state bind the code to that sign-in attempt. Refresh always supplies the client ID that issued the endpoint’s token. [Home Assistant client ID rules](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id)
 
 Use bearer authentication for targeted REST reads and HA's documented `auth_required` / `auth` WebSocket exchange for foreground updates. Restore a fresh snapshot after reconnect with bounded exponential backoff and jitter. Refresh before expiry, using a single concurrent refresh per endpoint. On a confirmed auth rejection, refresh once for replay-safe requests. A command with an ambiguous outcome goes through reconciliation even if the session also needs refresh. Route to reauthorization if HA rejects the refresh token. [HA REST API](https://contributors.home-assistant.io/core/internals/rest-api/), [HA WebSocket API](https://contributors.home-assistant.io/core/internals/websocket-api/), [HA authentication](https://contributors.home-assistant.io/core/internals/auth-api/)
 
@@ -61,7 +61,7 @@ Use bearer authentication for targeted REST reads and HA's documented `auth_requ
 | Threat | Control |
 | --- | --- |
 | Wrong HA host, malicious discovery advert, captive portal, or redirect | Treat discovery and user-entered origins as untrusted until confirmed. Require valid TLS and same-origin API requests. Block authorization forwarding across origin, redirects that leave the trusted origin, and silent scheme downgrades. For secondary URLs, require separate OAuth login. Verify that both origins can read the same short-lived, user-bound proof generated on the established installation before enrolling the second endpoint. Use distinct per-origin credentials even after verification. |
-| Login CSRF or callback mix-up | One-time state and S256 PKCE, exact registered HTTPS callback and pinned transaction origin. Check metadata for S256 and validate endpoint origins. Exchange and revoke tokens at the origin that issued them. |
+| Login CSRF or callback mix-up | One-time state and S256 PKCE, exact same-origin HTTPS callback and pinned transaction origin. Check metadata for S256 and validate endpoint origins. Exchange and revoke tokens at the origin that issued them. |
 | Cross-user, cross-device, or arbitrary physical command | Require HA authentication, verify the invoking user and then the instance/device/activity binding, and resolve opaque action IDs through an HA admin-configured allowlist. Check HA permissions and live equipment state. A normal HA access token has the user's HA permissions. The app allowlist controls this integration's command endpoint. |
 | Duplicate command, stale state, or uncertain transmission | Reserve a durable request ID before invocation, serialize conflicting commands per target, and check current HA state. After an ambiguous response, reconcile actual equipment state before another command. Reject expired intents and offline commands at execution time. |
 | Push spam, token theft, payload disclosure, or provider exposure | Keep the provider private, authenticate its caller, apply bounded quotas and a fixed APNs topic/environment, and redact secrets. APNs and the Lock Screen receive minimal content. Hide printer job names by default and use harmless display/asset identifiers and time values. |
@@ -81,7 +81,7 @@ Use bearer authentication for targeted REST reads and HA's documented `auth_requ
 
 Use the collection's calendar date in the HA instance's IANA timezone. Query `calendar.get_events` with response data or read the configured aggregate sensor. Normalize both into eligible pickup kinds, evaluate at 15:00 on the preceding local day, and use an explicit 23:00 terminal deadline with no fresh starts after expiry. For HA restart, reconcile the persisted window and current source. Use calendar-day arithmetic across DST. Keep the normal waste reminder and all calendar data through migration. Combine bio, residual, paper and packaging for the selected phone, retaining glass and hazardous waste in the data model with default reminders disabled. [HA calendar action](https://www.home-assistant.io/actions/calendar.get_events/), [HA REST action responses](https://contributors.home-assistant.io/core/internals/rest-api/)
 
-Default to **household-shared acknowledgement** because putting the bins out changes the physical state for everyone. Persist by installation, collection date, and acknowledged waste kinds. Scope queries and updates to configured recipients and their authorized users. Default to an acknowledged state on the activity until the normal cutoff, with an end-on-acknowledge option. Keep the user preference open for confirmation before enabling the action for the household.
+**Household acknowledgement** starts off. An administrator can enable it for the selected recipient and choose **Show Prepared** until the usual cutoff or **End reminder**. The installation stores acknowledged kinds per local collection date. The device owner can acknowledge only the displayed kinds in a current scheduled activity for that device. The lifecycle and canonical set of bins identify a repeat command, and merging the set is idempotent. Persist the acknowledgement before reconciling the activity with the provider. Keep a bounded audit entry on the activity without user IDs or credentials.
 
 ### Activities defined in Home Assistant
 
@@ -96,7 +96,7 @@ sequenceDiagram
     actor User
     participant App as iPhone app
     participant HA as Confirmed HA origin
-    participant Browser as ASWebAuthenticationSession
+    participant Browser as In-app sign-in page
     participant Keychain
     User->>App: Choose and confirm HTTPS origin
     App->>HA: Read authorization server metadata
@@ -104,7 +104,7 @@ sequenceDiagram
     App->>Browser: Open HA authorize URL with state and S256 challenge
     User->>Browser: Sign in and complete HA MFA
     Browser->>HA: Complete HA authorization
-    Browser-->>App: Associated HTTPS callback with code and state
+    Browser-->>App: Same-origin HTTPS callback with code and state
     App->>App: Verify callback, origin and one-time state
     App->>HA: Exchange code with client ID and verifier
     HA-->>App: Access and refresh tokens
@@ -220,4 +220,17 @@ sequenceDiagram
 | 5 – Remote equipment | Use meaningful printer and irrigation events and prove concurrent activities, configured termination, and stale/error behavior. |
 | 6 – Release and migration | Finish accessibility and privacy checks, setup and rollback documentation, signing/distribution, and an opt-in single-feature cutover before migrating other automations. |
 
-The initial scope assumes a personal TestFlight pilot with one recipient and iOS 17.4 or newer. Confirm the test iPhone and OS, Apple Developer team access, developer-controlled callback host, test HA version and connectivity, and household acknowledgement semantics before the dependent live checks. Get explicit approval before deploying infrastructure, changing a live HA instance, sending a real push, or controlling equipment.
+The initial scope assumes a personal TestFlight pilot with one recipient and iOS 17.4 or newer. Confirm the test iPhone and OS, Apple Developer team access, test HA version and connectivity, and household acknowledgement semantics before the dependent live checks. Get explicit approval before deploying infrastructure, changing a live HA instance, sending a real push, or controlling equipment.
+
+## Managed provider setup
+
+The provider stays a separate process so the APNs key and its dependencies stay outside HA Core. On Home Assistant OS the integration manages it through the Supervisor client that the hassio integration provides, following the pattern Z-Wave JS uses:
+
+- The repository root holds `repository.yaml`, so Supervisor can add it as an add-on repository and find `provider/config.yaml`. The store slug is `<sha1(repository URL)[:8]>_home_live_activities_push`.
+- Nothing changes until the operator chooses **Install the push provider**. The flow then adds the repository if needed, installs the add-on, sets its options, starts it, and waits for `/v1/health` to answer with the generated credential before it saves the connection.
+- An installed provider, from the store or a local `/addons` copy, is adopted with its credential, port and Apple settings, because only one provider can listen on the loopback port.
+- On every load, a managed entry starts a stopped add-on and raises the `provider_unavailable` repair issue while it does not answer. **Restart provider** reapplies the integration's credential and clears the issue.
+- APNs provisioning uploads the key to `POST /v1/apns-key`, which accepts only a P-256 private key and stores it in `/data/apns` with mode 0600. The flow then sets `transport: apns` and restarts. It restores the previous options if the provider does not report Apple delivery in the chosen environment.
+- Without Supervisor, the setup dialog creates the entry and the options flow takes an external provider's URL and credential, as before.
+
+The logic lives in `core/provider_setup.py` without HA imports; `provider_manager.py` adapts it to Supervisor and HA's HTTP session.

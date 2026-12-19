@@ -25,10 +25,22 @@ struct RemoteActivitiesSection: View {
                     Label("Home Assistant has no APNs provider configured yet.", systemImage: "exclamationmark.triangle")
                         .font(.caption)
                 }
-                if summary.wasteRecipient {
+                if summary.wasteEnabled {
                     LabeledContent("Waste reminders", value: "This iPhone")
                     if !summary.wasteItems.isEmpty {
                         LabeledContent("Tonight", value: summary.wasteItems.compactMap { WasteKind(rawValue: $0)?.english }.joined(separator: ", "))
+                        if summary.wastePrepared { Label("Bins are out", systemImage: "checkmark.circle") }
+                    }
+                    if let mode = summary.wasteAcknowledgement {
+                        Picker("Household acknowledgement", selection: Binding(get: { mode }, set: { choice in
+                            guard choice != mode else { return }
+                            run { try await remote.configureWaste(profile, enabled: true, acknowledgement: choice) }
+                        })) {
+                            ForEach(WasteAcknowledgementMode.allCases, id: \.self) { choice in
+                                Text(choice.title).tag(choice)
+                            }
+                        }
+                        .disabled(busy)
                     }
                 }
                 ForEach(summary.custom) { activity in
@@ -49,8 +61,8 @@ struct RemoteActivitiesSection: View {
                         }
                     }
                 }
-                Button(summary.wasteRecipient ? "Turn off waste reminders" : "Use this iPhone for waste reminders") {
-                    run { try await remote.configureWaste(profile, enabled: !summary.wasteRecipient) }
+                Button(summary.wasteEnabled ? "Turn off waste reminders" : "Use this iPhone for waste reminders") {
+                    run { try await remote.configureWaste(profile, enabled: !summary.wasteEnabled) }
                 }
                 .disabled(busy)
                 Button("Remove this iPhone", role: .destructive) { confirmRemove = true }.disabled(busy)

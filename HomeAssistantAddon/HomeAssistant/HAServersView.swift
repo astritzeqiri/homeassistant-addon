@@ -120,10 +120,10 @@ private struct HAOnboardingView: View {
                         if work != nil { ProgressView("Connecting to Home Assistant") }
                         else { Label("Continue to sign in", systemImage: "arrow.right.circle.fill") }
                     }
-                    .disabled(work != nil || home.configuration == nil)
+                    .disabled(work != nil)
                     .accessibilityIdentifier("ha-sign-in")
 
-                    if let message = error ?? (home.configuration == nil ? HAError.setupRequired.localizedDescription : nil) {
+                    if let message = error {
                         Label(message, systemImage: "info.circle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)

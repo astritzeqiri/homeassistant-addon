@@ -32,10 +32,6 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>HAAPNsEnvironment</key>
 	<string>$(HA_APNS_ENVIRONMENT)</string>
-	<key>HAOAuthCallbackURL</key>
-	<string>$(HA_OAUTH_CALLBACK_URL)</string>
-	<key>HAOAuthClientID</key>
-	<string>$(HA_OAUTH_CLIENT_ID)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSBonjourServices</key>

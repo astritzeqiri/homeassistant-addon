@@ -1,14 +1,14 @@
 import Foundation
 
 enum HAError: LocalizedError, Equatable {
-    case invalidAddress, setupRequired, incompatible, invalidCallback, authorizationRejected
+    case invalidAddress, incompatible, invalidCallback, authorizationRejected
     case reauthorize, lockedStorage, unavailable, certificate, unexpectedPage, invalidResponse, redirect, forbidden, notFound
     case differentInstallation, proofUnavailable, alreadyConnected, offlineLogout, calendarMapping, integrationUnavailable
+    case commandUncertain
 
     var errorDescription: String? {
         switch self {
         case .invalidAddress: "Enter an HTTPS Home Assistant address, including its port if needed. Use the server address without a path."
-        case .setupRequired: "Home Assistant sign-in requires a configured OAuth client ID and an associated HTTPS callback domain in this build."
         case .incompatible: "This server does not advertise PKCE S256. Use Home Assistant Core 2026.10 or later and check the server address."
         case .invalidCallback: "The sign-in response could not be verified. Start sign-in again."
         case .authorizationRejected: "Home Assistant did not authorize this sign-in. Try signing in again from the server details."
@@ -27,6 +27,7 @@ enum HAError: LocalizedError, Equatable {
         case .offlineLogout: "Removed from this iPhone. Home Assistant could not confirm token revocation. Revoke the session in your Home Assistant profile."
         case .calendarMapping: "Choose a calendar or pickup sensor before checking the schedule."
         case .integrationUnavailable: "Install and enable the Home Live Activities integration on Home Assistant to receive remote Live Activities."
+        case .commandUncertain: "Home Assistant did not confirm the command."
         }
     }
 }
@@ -58,6 +59,7 @@ struct HAOrigin: Hashable, Codable, Sendable {
     }
 
     var title: String { url.absoluteString }
+    var oauthClientID: String { title + "/home_live_activities_ios" }
 
     func matches(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.user == nil && url.password == nil &&
@@ -92,6 +94,7 @@ struct HAEndpoint: Codable, Identifiable, Equatable, Sendable {
     let origin: HAOrigin
     let role: HAAddressRole
     var needsSignIn: Bool
+    var oauthClientID: String?
 }
 
 struct HAProfile: Codable, Identifiable, Equatable, Sendable {
@@ -104,6 +107,7 @@ struct HAProfile: Codable, Identifiable, Equatable, Sendable {
     var mappings = HAMappings()
     /// This phone's Home Live Activities registration on the installation. Not an HA device ID.
     var liveActivityDeviceID: String?
+    var liveActivityInstallationID: String?
 
     var orderedEndpoints: [HAEndpoint] {
         endpoints.sorted { $0.role == preferredRole && $1.role != preferredRole }

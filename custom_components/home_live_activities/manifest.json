@@ -2,9 +2,12 @@
   "domain": "home_live_activities",
   "name": "Home Live Activities",
   "after_dependencies": [
-    "calendar"
+    "calendar",
+    "hassio"
   ],
-  "codeowners": ["@astritzeqiri"],
+  "codeowners": [
+    "@astritzeqiri"
+  ],
   "config_flow": true,
   "dependencies": [
     "websocket_api",
@@ -15,5 +18,5 @@
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/astritzeqiri/homeassistant-addon/issues",
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

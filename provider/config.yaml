@@ -1,7 +1,8 @@
 name: Home Live Activities Push
-version: "0.2.0"
+version: "0.3.0"
 slug: home_live_activities_push
 description: Private APNs provider for the Home Live Activities integration.
+url: https://github.com/astritzeqiri/homeassistant-addon/tree/main/provider
 arch:
   - aarch64
   - amd64

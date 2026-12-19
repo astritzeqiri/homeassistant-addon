@@ -46,6 +46,7 @@ struct HomeActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable, Sendable {
         let schemaVersion: Int
         var payload: ActivityPayload
+        var wasteFeedback: WasteAcknowledgementFeedback?
 
         init(_ payload: ActivityPayload) {
             schemaVersion = 1
@@ -136,6 +137,12 @@ struct WastePickup: Codable, Hashable, Sendable {
     let readyBy: Date
     let packaging: PackagingContainer
     var prepared: Bool
+    var acknowledgementInstallationID: String?
+
+    var scheduleURL: URL? {
+        guard let id = acknowledgementInstallationID else { return ActivityKind.waste.remoteURL }
+        return URL(string: "home-live://waste/\(id)")
+    }
 
     func container(for kind: WasteKind) -> String {
         switch kind {
@@ -154,6 +161,23 @@ struct WastePickup: Codable, Hashable, Sendable {
         case .paper: "BinPaper"
         case .packaging: packaging == .bin ? "BinPackaging" : "BagPackaging"
         case .glass, .hazardous: nil
+        }
+    }
+}
+
+enum WasteAcknowledgementFeedback: String, Codable, Hashable, Sendable {
+    case checking, offline, uncertain, timedOut, changed, sourceUnavailable, closed, signIn
+
+    var message: LocalizedStringResource {
+        switch self {
+        case .checking: "Checking with Home Assistant…"
+        case .offline: "Home Assistant is unreachable. Try again when connected."
+        case .uncertain: "Couldn’t confirm. Tap to check again."
+        case .timedOut: "Home Assistant took too long. Try again."
+        case .changed: "The collection changed. Open the schedule."
+        case .sourceUnavailable: "Home Assistant couldn’t check the schedule. Try again."
+        case .closed: "This reminder can no longer be marked."
+        case .signIn: "Open the app and check your Home Assistant connection."
         }
     }
 }

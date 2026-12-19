@@ -5,14 +5,35 @@ key so Home Assistant never does, and it listens only on `127.0.0.1`.
 
 ## Install on Home Assistant OS
 
-1. Install the **Samba share** or **Advanced SSH & Web Terminal** add-on.
-2. Copy this `provider` folder to `/addons/home_live_activities_push/`. It should contain
-   `config.yaml`, `Dockerfile` and `hla_provider/`.
-3. In **Settings → Add-ons → Add-on Store**, open the menu, choose **Check for updates**,
-   and install **Home Live Activities Push** from **Local add-ons**. Supervisor builds the image on the device.
-4. Set the options and start the add-on. It starts in `fixture` mode, which never contacts Apple.
+Let the integration install it: choose **Install the push provider** when you add
+**Home Live Activities**, or later from **Settings → Devices & services → Home Live
+Activities → Configure**. The integration then:
+
+1. adds `https://github.com/astritzeqiri/homeassistant-addon` as an add-on repository;
+2. installs this add-on, which Supervisor builds on the device;
+3. creates a random service credential and saves it in the add-on options and the integration;
+4. starts the add-on in `fixture` mode and checks `/v1/health` with that credential.
+
+If the add-on is already installed, including a local copy in `/addons`, setup reuses it
+and keeps its credential, port and Apple settings rather than installing a second provider.
+When it stops answering, the integration starts it again on load and raises a repair issue
+if that fails. **Configure → Restart provider** reapplies the integration's credential and restarts it.
+
+## Add the APNs key
+
+Choose **Configure → Add or replace the APNs key**, then enter the Team ID, the Key ID and
+the APNs environment, and paste the `.p8` file. The integration sends the key to this add-on
+over loopback, authenticated with the service credential. The add-on stores it in its private
+data folder (`/data/apns`, mode 0600). Neither Home Assistant nor the add-on options keep the key.
+The integration then sets `transport` to `apns` and restarts the add-on. If the add-on does not
+come back with Apple delivery, the previous options are restored.
+
+A key placed by hand in `/addon_configs/<id>_home_live_activities_push/` under the
+`apns_key_file` name still takes precedence over an uploaded key.
 
 ## Options
+
+The integration sets these. You can still change them under the add-on's **Configuration** tab.
 
 | Option | Value |
 | --- | --- |
@@ -20,22 +41,16 @@ key so Home Assistant never does, and it listens only on `127.0.0.1`.
 | `transport` | `fixture` to record requests only, `apns` to send real pushes |
 | `apns_bundle_id` | The iOS app's bundle identifier |
 | `apns_team_id`, `apns_key_id` | From the Apple Developer portal, needed for `apns` |
-| `apns_key_file` | The `.p8` file name in `/addon_configs/<id>_home_live_activities_push/` |
-| `service_token` | At least 32 random characters, also entered in the integration |
+| `apns_key_file` | A `.p8` file name in the add-on config folder, used instead of an uploaded key |
+| `service_token` | At least 32 random characters, shared with the integration |
 | `port` | Loopback port, 8443 by default |
 
 The add-on refuses to start with a message naming the first invalid option. Messages
-never include the token.
+never include the token or the key. After you change `service_token` by hand, choose
+**Restart provider** in the integration so both sides use the same value.
 
-## Connect the integration
+## Without Supervisor
 
-In **Settings → Devices & services → Home Live Activities → Configure**, set:
-
-- Provider URL: `http://127.0.0.1:8443`
-- Service credential: the same `service_token`
-- APNs environment: the same `apns_environment`
-
-## Send real pushes
-
-Put the `.p8` key in the add-on config folder, fill in the Team ID and Key ID, set
-`transport` to `apns`, and restart the add-on.
+On Home Assistant Container or Core, run the same image as a standalone container with the
+environment in `provider.env.example`, then use **Configure → Use an external provider** in the
+integration.

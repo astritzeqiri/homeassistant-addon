@@ -1,6 +1,7 @@
 """Provider HTTP service. Needs aiohttp, so it runs inside the disposable HA Core container."""
 
 import asyncio
+import json
 import sys
 import time
 from pathlib import Path
@@ -71,3 +72,63 @@ class ServerTests(IsolatedAsyncioTestCase):
     def test_short_service_token_is_refused(self):
         with self.assertRaises(ValueError):
             server.Dispatcher(sender=None, service_token="short", environment="development")
+
+
+@skipUnless(server, "aiohttp is available in the HA Core test container")
+class KeyStoreTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import stat
+        import tempfile
+
+        self.stat = stat
+        self.store = Path(tempfile.mkdtemp())
+        apns = fixtures.apns
+        sender = apns.Sender(transport=apns.FixtureTransport(), environment="development", bundle_id="com.example.app",
+                             signer=apns.FixtureSigner())
+        dispatcher = server.Dispatcher(sender=sender, service_token=SECRET, environment="development")
+        self.client = TestClient(TestServer(server.application(dispatcher, transport_name="fixture",
+                                                               key_store=self.store)))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+
+    async def upload(self, key, token=SECRET):
+        response = await self.client.post("/v1/apns-key", json={"private_key": key},
+                                          headers={"Authorization": f"Bearer {token}"})
+        return response.status, await response.json()
+
+    async def health(self):
+        response = await self.client.get("/v1/health", headers={"Authorization": f"Bearer {SECRET}"})
+        return await response.json()
+
+    @staticmethod
+    def pem(curve=None):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        key = ec.generate_private_key(curve or ec.SECP256R1())
+        return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                 serialization.NoEncryption()).decode()
+
+    async def test_upload_stores_a_private_p256_key_and_reports_it(self):
+        self.assertEqual((await self.health())["apns_key"], "missing")
+        key = self.pem()
+        status, body = await self.upload(key)
+        self.assertEqual((status, body), (200, {"status": "stored"}))
+        stored = self.store / server.KEY_FILE
+        self.assertEqual(stored.read_text().strip(), key.strip())
+        self.assertEqual(self.stat.S_IMODE(stored.stat().st_mode), 0o600)
+        self.assertEqual((await self.health())["apns_key"], "stored")
+
+    async def test_upload_needs_the_credential_and_an_apns_key(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        key = self.pem()
+        self.assertEqual((await self.upload(key, token="wrong"))[0], 401)
+        self.assertEqual(await self.upload("not a key"), (400, {"outcome": "rejected", "reason": "not_a_p8_key"}))
+        status, body = await self.upload(self.pem(ec.SECP384R1()))
+        self.assertEqual((status, body["reason"]), (400, "not_an_apns_key"))
+        self.assertFalse((self.store / server.KEY_FILE).exists())
+        self.assertNotIn(key.splitlines()[1], json.dumps(await self.health()))
+

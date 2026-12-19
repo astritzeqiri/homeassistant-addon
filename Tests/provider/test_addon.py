@@ -32,9 +32,11 @@ class OptionsTests(TestCase):
         self.config = self.dir / "config"
         self.config.mkdir()
         self.token_file = self.dir / "data" / "service_token"
+        self.key_store = self.dir / "data" / "apns"
 
     def env(self, **changes):
-        return launch.environment_from_options(options(**changes), config_dir=self.config, token_file=self.token_file)
+        return launch.environment_from_options(options(**changes), config_dir=self.config, token_file=self.token_file,
+                                               key_store=self.key_store)
 
     def test_fixture_mode_needs_no_apple_credentials(self):
         env = self.env()
@@ -54,6 +56,17 @@ class OptionsTests(TestCase):
         env = self.env(transport="apns", apns_team_id="TEAMID0000", apns_key_id="KEYID00000")
         self.assertEqual(env["APNS_PRIVATE_KEY_FILE"], str(self.config / "AuthKey.p8"))
         self.assertEqual(env["APNS_TEAM_ID"], "TEAMID0000")
+
+    def test_apns_mode_falls_back_to_the_uploaded_key(self):
+        launch.prepare_key_store(self.key_store)
+        self.assertEqual(stat.S_IMODE(self.key_store.stat().st_mode), 0o700)
+        (self.key_store / launch.KEY_STORE_FILE).write_text("placeholder")
+        env = self.env(transport="apns", apns_team_id="TEAMID0000", apns_key_id="KEYID00000")
+        self.assertEqual(env["APNS_PRIVATE_KEY_FILE"], str(self.key_store / launch.KEY_STORE_FILE))
+        self.assertEqual(env["HLA_KEY_STORE_DIR"], str(self.key_store))
+        (self.config / "AuthKey.p8").write_text("placeholder")
+        env = self.env(transport="apns", apns_team_id="TEAMID0000", apns_key_id="KEYID00000")
+        self.assertEqual(env["APNS_PRIVATE_KEY_FILE"], str(self.config / "AuthKey.p8"), "a key placed by hand wins")
 
     def test_rejections_name_the_option_and_never_echo_the_token(self):
         cases = {
@@ -115,3 +128,10 @@ class ManifestTests(TestCase):
         self.assertIn("host_network: true", text)
         self.assertIn("transport: fixture", text)
         self.assertIn("service_token: password", text)
+
+    def test_repository_manifest_points_at_the_integration_repository(self):
+        text = (ROOT / "repository.yaml").read_text()
+        source = (ROOT / "custom_components/home_live_activities/core/provider_setup.py").read_text()
+        self.assertIn("url: https://github.com/astritzeqiri/homeassistant-addon\n", text)
+        self.assertIn('REPOSITORY_URL = "https://github.com/astritzeqiri/homeassistant-addon"', source)
+        self.assertIn("slug: home_live_activities_push", (ROOT / "provider/config.yaml").read_text())

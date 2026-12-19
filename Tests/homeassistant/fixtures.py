@@ -8,6 +8,7 @@ All values are placeholders: the token is not a device token and the IDs are fix
 
 import json
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -84,6 +85,7 @@ def envelopes():
     reqs = requests()
     start = contract.parse_request("start", reqs["requests/waste-start.json"])
     update = contract.parse_request("update", reqs["requests/waste-update.json"])
+    actionable = replace(update.content, acknowledgement_installation_id="a" * 32)
     attrs = contract.attributes(LIFECYCLE, "waste")
     common = dict(dispatch_id=DISPATCH, environment="development", token=TOKEN, sent_at=SENT_AT)
     return {
@@ -92,7 +94,7 @@ def envelopes():
                                             expires_at=DEADLINE, stale_at=DEADLINE,
                                             alert=contract.default_alert(start.content), input_push_token=True),
         "update": contract.provider_envelope(**common, token_kind="update", event="update",
-                                             state=contract.content_state(update.content), expires_at=DEADLINE,
+                                             state=contract.content_state(actionable), expires_at=DEADLINE,
                                              stale_at=DEADLINE),
         "end": contract.provider_envelope(**common, token_kind="update", event="end",
                                           state=contract.content_state(update.content), expires_at=DEADLINE,

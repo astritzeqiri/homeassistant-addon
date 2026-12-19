@@ -14,3 +14,5 @@ build/
 *.env
 !provider/provider.env.example
 .venv/
+# Local test Home Assistant instance and its generated credentials.
+.local/

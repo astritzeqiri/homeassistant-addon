@@ -20,16 +20,14 @@ final class HAHub {
     }
 
     let client: HAClient
-    let configuration: HAOAuthConfiguration?
     private let browser = HABrowserLogin()
     private(set) var profiles: [HAProfile] = []
     private(set) var loadError: String?
     private(set) var health: [UUID: Health] = [:]
     private(set) var states: [UUID: [String: HAEntity]] = [:]
 
-    init(client: HAClient = HAClient(), configuration: HAOAuthConfiguration? = try? .bundled()) {
+    init(client: HAClient = HAClient()) {
         self.client = client
-        self.configuration = configuration
     }
 
     func reload() async {
@@ -41,8 +39,7 @@ final class HAHub {
 
     func connect(address: String, target: HAClient.Enrollment) async throws -> HAProfile {
         let origin = try HAOrigin(address)
-        guard let configuration else { throw HAError.setupRequired }
-        let transaction = try await client.prepare(origin: origin, target: target, configuration: configuration)
+        let transaction = try await client.prepare(origin: origin, target: target)
         let callback = try await browser.run(transaction)
         let profile = try await client.connect(transaction, callback: callback, target: target)
         await reload()
@@ -66,8 +63,7 @@ final class HAHub {
     }
 
     func monitor(_ id: UUID) async {
-        guard let configuration else { health[id] = .error(HAError.setupRequired.localizedDescription); return }
-        let api = HAReadAPI(client: client, configuration: configuration)
+        let api = HAReadAPI(client: client)
         let clock = ContinuousClock()
         var retries = 0
         while !Task.isCancelled, let profile = profiles.first(where: { $0.id == id }) {
@@ -119,24 +115,27 @@ final class HAHub {
         try await withEndpoint(profile) { api, endpoint in try await api.pickups(for: profile, at: endpoint) }
     }
 
-    func setLiveActivityDevice(_ id: UUID, _ deviceID: String?) async throws {
-        _ = try await client.setLiveActivityDevice(id, deviceID)
+    func setLiveActivityDevice(_ id: UUID, _ deviceID: String?, installationID: String? = nil) async throws {
+        _ = try await client.setLiveActivityDevice(id, deviceID, installationID: installationID)
         await reload()
     }
 
     /// Run one authenticated integration command on the first reachable verified address.
-    func command(_ profile: HAProfile, _ type: String, _ fields: [String: HAJSON] = [:]) async throws -> HAJSON {
+    func command(_ profile: HAProfile, _ type: String, _ fields: [String: HAJSON] = [:],
+                 mayChangeState: Bool = false) async throws -> HAJSON {
         try await withEndpoint(profile) { api, endpoint in
-            let socket = try await api.client.socket(endpoint, configuration: api.configuration)
+            let socket = try await api.client.socket(endpoint)
             defer { socket.close() }
             do { return try await socket.command(type, id: 1, fields: fields) }
             catch HAError.proofUnavailable { throw HAError.integrationUnavailable }
+            catch HAError.unavailable where mayChangeState { throw HAError.commandUncertain }
+            catch HAError.invalidResponse where mayChangeState { throw HAError.commandUncertain }
         }
     }
 
     func testConnection(_ profile: HAProfile) async throws -> HAAddressRole {
         try await withEndpoint(profile) { api, endpoint in
-            let socket = try await api.client.socket(endpoint, configuration: api.configuration)
+            let socket = try await api.client.socket(endpoint)
             socket.close()
             return endpoint.role
         }
@@ -148,8 +147,7 @@ final class HAHub {
 
     private func withEndpoint<T: Sendable>(_ profile: HAProfile,
         run: (HAReadAPI, HAEndpoint) async throws -> T) async throws -> T {
-        guard let configuration else { throw HAError.setupRequired }
-        let api = HAReadAPI(client: client, configuration: configuration)
+        let api = HAReadAPI(client: client)
         var failure = HAError.reauthorize
         for endpoint in profile.orderedEndpoints where !endpoint.needsSignIn {
             do { return try await run(api, endpoint) }

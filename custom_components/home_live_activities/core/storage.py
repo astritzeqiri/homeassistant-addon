@@ -8,7 +8,7 @@ from typing import Any
 from . import contract
 
 STORAGE_VERSION = 1
-STORAGE_MINOR_VERSION = 2
+STORAGE_MINOR_VERSION = 3
 STORAGE_KEY = "home_live_activities.registry"
 
 
@@ -24,6 +24,7 @@ def default_waste_config() -> dict[str, Any]:
         "end": "23:00",
         "ready_by": "06:00",
         "packaging": "bin",
+        "acknowledgement": "off",
     }
 
 
@@ -34,6 +35,7 @@ def new_registry() -> dict[str, Any]:
         "removed_devices": {},
         "activities": {},
         "waste": default_waste_config(),
+        "waste_acknowledgements": {},
         # The current run of each activity defined in configuration.yaml, keyed by its
         # ID, so a restart continues the same run instead of starting a new one.
         "custom": {"runs": {}},
@@ -43,7 +45,7 @@ def new_registry() -> dict[str, Any]:
 def migrate(old_major: int, old_minor: int, data: dict[str, Any]) -> dict[str, Any]:
     """Upgrade stored data. Version 1 is the first published layout.
 
-    Minor 2 adds ``custom`` and each device's ``capabilities``; ``normalize`` fills both.
+    Minor 2 adds custom activity capabilities. Minor 3 adds waste acknowledgements.
     """
     if old_major > STORAGE_VERSION:
         raise ValueError("registry was written by a newer Home Live Activities version")

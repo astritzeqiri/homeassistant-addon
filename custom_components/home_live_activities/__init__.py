@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import probatio
@@ -14,7 +15,7 @@ from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
-from . import dashboard
+from . import dashboard, provider_manager
 from .core import contract
 from .core.contract import ContractError
 from .custom_runtime import DEFINITIONS_KEY
@@ -38,7 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register authenticated WebSocket commands and keep the YAML activities."""
     hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
-                    associate_activity, device_status, remove_device, configure_waste, waste_status):
+                    associate_activity, device_status, remove_device, configure_waste, waste_status, acknowledge_waste):
         websocket_api.async_register_command(hass, command)
     await dashboard.async_setup(hass)
     return True
@@ -51,6 +52,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await runtime.async_start()
     hass.data[RUNTIME] = runtime
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+    if entry.options.get(provider_manager.CONF_PROVIDER_ADDON):
+        # Start a stopped managed provider and raise a repair issue while it does not answer.
+        entry.async_create_background_task(hass, provider_manager.async_recover(hass, entry),
+                                           f"{DOMAIN} provider recovery")
 
     async def dispatch(call: ServiceCall) -> dict[str, Any]:
         try:
@@ -312,3 +317,36 @@ async def waste_status(hass: HomeAssistant, connection: websocket_api.ActiveConn
     if not (runtime := _runtime(hass, connection, msg)):
         return
     connection.send_result(msg["id"], {"config": runtime.engine.data["waste"], "status": runtime.waste_status})
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/waste/acknowledge",
+        probatio.Required("device_id"): DEVICE,
+        probatio.Required("installation_id"): DEVICE,
+        probatio.Required("lifecycle_id"): probatio.All(str, probatio.Length(min=36, max=36)),
+        probatio.Required("items"): probatio.All([probatio.In(contract.WASTE_KINDS)],
+                                                 probatio.Length(min=1, max=len(contract.WASTE_KINDS))),
+        probatio.Required("commit"): bool,
+    }
+)
+@websocket_api.async_response
+async def acknowledge_waste(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Check or acknowledge this activity's displayed bins as the bound owner."""
+    if not (runtime := _runtime(hass, connection, msg)):
+        return
+    try:
+        operation = runtime.acknowledge_waste(
+            connection.user.id, msg["device_id"], msg["installation_id"], msg["lifecycle_id"], msg["items"],
+            commit=msg["commit"],
+        )
+        if msg["commit"]:
+            # A disconnected client can check the stored result on its next tap.
+            task = runtime.entry.async_create_task(hass, operation, "home_live_activities save waste acknowledgement")
+            result = await asyncio.shield(task)
+        else:
+            result = await operation
+    except ContractError as err:
+        _error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], result)

@@ -22,9 +22,10 @@ from .contract import ContractError, DispatchRequest, WasteContent
 from .engine import Engine
 
 SOURCES = ("sensor", "calendars")
+ACKNOWLEDGEMENT_MODES = ("off", "update", "end")
 CONFIG_FIELDS = {
     "enabled", "device_id", "source", "sensor", "calendars", "reminder_kinds",
-    "start", "end", "ready_by", "packaging",
+    "start", "end", "ready_by", "packaging", "acknowledgement",
 }
 ENTITY_PATTERN = r"^[a-z_]+\.[a-z0-9_]+$"
 
@@ -93,12 +94,16 @@ def validate_config(raw: Any, devices: dict[str, Any]) -> dict[str, Any]:
         raise ContractError("invalid_field", "the reminder window cannot exceed eight hours")
     if config.get("packaging", "bin") not in contract.PACKAGING:
         raise ContractError("invalid_field", "packaging must be bin or bag")
+    acknowledgement = config.get("acknowledgement", "off")
+    if acknowledgement not in ACKNOWLEDGEMENT_MODES:
+        raise ContractError("invalid_field", "acknowledgement must be off, update or end")
     return {
         "enabled": config.get("enabled", False), "device_id": device_id, "source": config.get("source", "sensor"),
         "sensor": {"entity_id": sensor.get("entity_id"), "attribute": attribute, "keys": dict(keys)},
         "calendars": dict(calendars), "reminder_kinds": list(reminder_kinds),
         "start": config.get("start", "15:00"), "end": config.get("end", "23:00"),
         "ready_by": config.get("ready_by", "06:00"), "packaging": config.get("packaging", "bin"),
+        "acknowledgement": acknowledgement,
     }
 
 
@@ -172,17 +177,6 @@ def plan(now: datetime, zone_name: str, pickups: list[Pickup], config: dict[str,
     return Plan(collection, start, end, items, excluded, start <= now < end and bool(items), next_check, upcoming)
 
 
-def start_request(plan_: Plan, config: dict[str, Any], zone_name: str) -> DispatchRequest:
-    content = WasteContent(
-        collection_date=plan_.collection_date, ready_by=contract.local_time(config["ready_by"], "ready_by"),
-        time_zone=zone_name, items=plan_.items, packaging=config["packaging"],
-    )
-    return DispatchRequest(
-        event="start", device_id=config["device_id"], activity_key=plan_.activity_key, activity_type="waste",
-        deadline=plan_.window_end, content=content,
-    )
-
-
 async def reconcile(engine: Engine, config: dict[str, Any], pickups: list[Pickup] | None, now: datetime,
                     zone_name: str) -> dict[str, Any]:
     """Converge the waste activity with the schedule. Safe to call repeatedly.
@@ -191,31 +185,69 @@ async def reconcile(engine: Engine, config: dict[str, Any], pickups: list[Pickup
     made, but closing windows and a disabled feature still end activities.
     """
     current = plan(now, zone_name, pickups or [], config)
+    collection = current.collection_date.isoformat()
+    acknowledged = set(engine.data["waste_acknowledgements"].get(collection, ()))
+    remaining = tuple(kind for kind in current.items if kind not in acknowledged)
+    prepared = bool(current.items) and not remaining
+    mode = config["acknowledgement"]
+    recipient = config["device_id"]
+    activity_key = current.activity_key
+    records = engine.open_records("waste")
+    if acknowledged and remaining:
+        # A collection that already ended can gain new kinds. Give the
+        # remaining set its own lifecycle so late messages cannot reopen the old one.
+        original = engine.record(recipient, activity_key)
+        if (original and original["phase"] in ("ending", "ended")
+                and {item["kind"] for item in original["content"]["items"]} <= acknowledged):
+            prefix = activity_key + ":"
+            activity_key = next(
+                (record["activity_key"] for record in records
+                 if record["device_id"] == recipient and record["phase"] != "ending"
+                 and record["activity_key"].startswith(prefix)),
+                prefix + "-".join(remaining),
+            )
+
+    content = None
+    if current.items:
+        content = WasteContent(
+            collection_date=current.collection_date, ready_by=contract.local_time(config["ready_by"], "ready_by"),
+            time_zone=zone_name, items=current.items, packaging=config["packaging"],
+            prepared=prepared,
+            acknowledgement_installation_id=engine.installation_id if mode != "off" else None,
+        )
     desired = None
-    if config["enabled"] and config["device_id"] and pickups is not None and current.active:
-        desired = (config["device_id"], current.activity_key)
+    scheduled = config["enabled"] and recipient and current.active
+    if scheduled and not (mode == "end" and prepared):
+        desired = (recipient, activity_key)
     keep_unread = pickups is None and config["enabled"] and current.window_start <= now < current.window_end
 
     ended = []
-    for record in engine.open_records("waste"):
+    for record in records:
         target = (record["device_id"], record["activity_key"])
         if target == desired:
             continue
-        if keep_unread and target == (config["device_id"], current.activity_key):
+        same_collection = record["device_id"] == recipient and record["content"]["collection_date"] == collection
+        if keep_unread and same_collection:
             continue  # Keep tonight's reminder while the source is briefly unavailable.
+        final = content if scheduled and same_collection and prepared and mode == "end" else None
         request = DispatchRequest(event="end", device_id=record["device_id"], activity_key=record["activity_key"],
-                                  activity_type="waste")
+                                  activity_type="waste", content=final)
         await engine.end(request)
         ended.append(record["activity_key"])
 
     result = None
     if desired:
-        result = await engine.start(start_request(current, config, zone_name))
+        result = await engine.start(DispatchRequest(
+            event="start", device_id=recipient, activity_key=activity_key, activity_type="waste",
+            deadline=current.window_end, content=content,
+        ))
     return {
-        "collection_date": current.collection_date.isoformat(),
+        "collection_date": collection,
         "window_start": contract.iso(current.window_start),
         "window_end": contract.iso(current.window_end),
         "items": list(current.items),
+        "prepared": prepared,
+        "acknowledgement": mode,
         "excluded": list(current.excluded),
         "active": desired is not None,
         "source_available": pickups is not None,

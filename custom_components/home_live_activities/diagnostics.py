@@ -27,6 +27,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     ]
     return {
         "options": async_redact_data(dict(entry.options), REDACT),
+        "provider_health": (hass.data.get("home_live_activities_provider_health") or {}).get("state"),
         "devices": devices,
         "activities": activities,
         "waste": async_redact_data(registry.get("waste", {}), {"device_id"}),

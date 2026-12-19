@@ -3,17 +3,12 @@
 ## Configure a signed iPhone build
 
 1. Use Home Assistant Core 2026.10 or later with a working HTTPS URL. Home Assistant Link, an HTTPS reverse proxy, or a reachable TLS hostname over home Wi-Fi or VPN can supply that address. The address must be the final server origin, including its nonstandard port if applicable. Optional Bonjour search lists the HTTPS addresses Home Assistant advertises and requires Local Network access. [HA authentication](https://contributors.home-assistant.io/core/internals/auth-api/), [HA discovery](https://contributors.home-assistant.io/core/internals/instance-discovery/), [HA remote access](https://www.home-assistant.io/docs/configuration/remote/)
-2. `project.yml` sets the Apple Developer team for both targets, and automatic signing registers the App IDs with Push Notifications on the first signed build. Enable Associated Domains for the app's App ID. Copy [the example build settings](../Config/Local.example.xcconfig) to `Config/Local.xcconfig`. Set the HTTPS client ID, exact HTTPS callback, and callback hostname on the same developer-controlled host. Keep the `HA_URL_SLASH` expansion so `//` is preserved by Xcode's configuration parser. Reopen or build the shared scheme. The offline demo also builds with no local OAuth configuration. [Apple HTTPS callback](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:)?language=objc), [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
-3. Serve a public client-ID document at the exact configured URL with HTTP 200 and JSON content type. For example, `https://app.example.org/oauth/client.json` can return the following. Serve `/.well-known/apple-app-site-association` on the same host with a `webcredentials.apps` entry for the signed app's application identifier, typically `TEAMID.bundle.identifier`. Serve it directly over HTTPS. Keep the callback page static, with no redirects, analytics, or access logs containing the query. [HA client ID rules](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id), [Associated Domains file](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+2. Build the `HomeAssistantAddon` scheme. The team and push entitlement are configured in [project.yml](../project.yml).
+3. Open **Servers → Add server** on the iPhone. Enter or discover the address, select its role, and confirm the exact origin. Complete sign-in on Home Assistant’s page and enter MFA if enabled. The app derives its OAuth client ID and callback from the selected HTTPS address. A successful connection lists the Core version and time zone. **Test connection** rechecks the verified route. [Home Assistant authentication](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id)
 
-   ```json
-   {
-     "client_id": "https://app.example.org/oauth/client.json",
-     "redirect_uris": ["https://app.example.org/oauth/callback"]
-   }
-   ```
+If you signed in with an earlier development build that used a hosted callback, sign in again from the saved server. Its mappings and device registration stay in place.
 
-4. Open **Servers → Add server** on the iPhone. Enter or discover the address, select its role, and confirm the exact origin. Complete the browser-based Home Assistant sign-in and MFA if enabled. A successful connection lists the Core version and time zone. **Test connection** rechecks the verified Home Assistant route.
+Home Assistant can return full URLs or the paths `/auth/authorize` and `/auth/token` in its OAuth discovery response. The app uses the confirmed HTTPS server for both. If the response gives full URLs for a different host, check **Settings → System → Network** and your reverse proxy against the address you entered. [Home Assistant OAuth discovery troubleshooting](https://www.home-assistant.io/integrations/mcp_server/#symptom-oauth-discovery-fails-or-authorization-server-metadata-is-rejected)
 
 When running in Simulator, use Xcode's normal ad hoc signing for the app. A completely unsigned simulator build can compile and exercise injected fixtures, but the live app requires signing for Keychain access.
 
@@ -25,10 +20,10 @@ From the server details, choose the second address and sign in independently as 
 
 ## Create a TestFlight build
 
-The app record must exist in App Store Connect for the bundle ID `com.astritzeqiri.homeassistantaddon`, with an internal tester group under **TestFlight**. Builds without `Config/Local.xcconfig` sign with the push entitlement only and leave out the OAuth associated domain, so live sign-in needs that file before archiving.
+Use the **HomeAssistant Live Activities** App Store Connect record for bundle ID `com.astritzeqiri.homeassistantaddon` and an internal tester group under **TestFlight**.
 
 1. Increment `CURRENT_PROJECT_VERSION` in `project.yml` and run `xcodegen generate`. The app and widget take their version and build number from it. App Store Connect rejects a build number it has already received.
-2. In Xcode, select the **HomeAssistantAddon** scheme and **Any iOS Device**, then **Product → Archive**. In Organizer, choose **Distribute App → App Store Connect → Upload**. To use the command line instead, archive and export with [the export options](../Config/ExportOptions.plist), then upload the `.ipa` with Transporter:
+2. In Xcode, select the **HomeAssistantAddon** scheme and **Any iOS Device**, then **Product → Archive**. In Organizer, choose **Distribute App → TestFlight Internal Only**. To use the command line instead, archive and export with [the export options](../Config/ExportOptions.plist), then upload the `.ipa` with Transporter:
 
    ```sh
    xcodebuild -project HomeAssistantAddon.xcodeproj -scheme HomeAssistantAddon -configuration Release \
@@ -47,8 +42,8 @@ Use **Sign out** to remove the server profile and request refresh-token revocati
 
 ## Acceptance checks
 
-- Use the `HomeAssistantAddon` scheme to run the iOS fixture tests without credentials. Use `python3 -m unittest discover -s Tests/homeassistant` for the standalone proof tests. The [Core smoke test](../Tests/homeassistant/run_core_smoke.py) runs in an isolated Home Assistant container with network disabled except its internal loopback. Mount the integration at `/verification-integration` and the script at `/verification.py`, then run `python3 /verification.py` inside the test container with a writable `/tmp`.
-- On a signed iPhone with the actual callback host, verify one stock HA login with MFA, cancellation, a rejected or expired callback, and reauthorization after revocation.
+- Use the `HomeAssistantAddon` scheme to run the iOS fixture tests without credentials. Use `python3 -m unittest discover -s Tests/homeassistant` for the standalone tests. The [Core smoke test](../Tests/homeassistant/run_core_smoke.py) includes the command to run it in an isolated Home Assistant container with the repository mounted read-only and networking limited to loopback.
+- On a signed iPhone connected to an approved test instance, verify one stock HA login with MFA, cancellation, a rejected or expired callback, and reauthorization after revocation.
 - Verify two addresses for the same test installation. Try a different HA test instance and a different user, then confirm both are rejected for the second address. Disconnect the preferred route and confirm fallback in the connection status.
 - Change a mapped test entity, background the app, and open the server again. Verify a fresh initial snapshot, later deltas, and clear connection status when unavailable.
 - Check a calendar with timed and all-day events and a sensor with the equivalent data. Check both an ordinary HA user and an admin. Confirm that logout removes the local profile and revokes each reachable session.

@@ -84,6 +84,7 @@ class WasteContent:
     items: tuple[str, ...]
     packaging: str = "bin"
     prepared: bool = False
+    acknowledgement_installation_id: str | None = None
 
     def ready_by_utc(self) -> datetime:
         local = datetime.combine(self.collection_date, self.ready_by, tzinfo=ZoneInfo(self.time_zone))
@@ -433,17 +434,15 @@ def content_state(content: WasteContent | CustomContent) -> dict[str, Any]:
     """Build ``HomeActivity.ContentState`` for a waste or custom activity."""
     if isinstance(content, CustomContent):
         return {"schemaVersion": CONTENT_SCHEMA_VERSION, "payload": {"custom": content.wire()}}
-    return {
-        "schemaVersion": CONTENT_SCHEMA_VERSION,
-        "payload": {
-            "waste": {
-                "items": list(content.items),
-                "readyBy": apple_seconds(content.ready_by_utc()),
-                "packaging": content.packaging,
-                "prepared": content.prepared,
-            }
-        },
+    waste = {
+        "items": list(content.items),
+        "readyBy": apple_seconds(content.ready_by_utc()),
+        "packaging": content.packaging,
+        "prepared": content.prepared,
     }
+    if content.acknowledgement_installation_id:
+        waste["acknowledgementInstallationID"] = content.acknowledgement_installation_id
+    return {"schemaVersion": CONTENT_SCHEMA_VERSION, "payload": {"waste": waste}}
 
 
 def attributes(lifecycle_id: str, activity_type: str) -> dict[str, Any]:

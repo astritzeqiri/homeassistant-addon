@@ -15,12 +15,11 @@ struct HAPickup: Identifiable, Hashable, Sendable {
 
 struct HAReadAPI: Sendable {
     let client: HAClient
-    let configuration: HAOAuthConfiguration
 
     func catalog(at endpoint: HAEndpoint) async throws -> HACatalog {
-        let response = try await client.request(endpoint, configuration: configuration, path: "/api/states")
+        let response = try await client.request(endpoint, path: "/api/states")
         let states = try client.transport.decode([HAEntity].self, response)
-        let socket = try await client.socket(endpoint, configuration: configuration)
+        let socket = try await client.socket(endpoint)
         defer { socket.close() }
 
         // The unfiltered display command works on 2026.10 and later.
@@ -49,14 +48,14 @@ struct HAReadAPI: Sendable {
 
     func state(_ id: String, at endpoint: HAEndpoint) async throws -> HAEntity {
         guard id.range(of: #"^[a-z0-9_]+\.[a-z0-9_]+$"#, options: .regularExpression) != nil else { throw HAError.notFound }
-        let response = try await client.request(endpoint, configuration: configuration, path: "/api/states/\(id)")
+        let response = try await client.request(endpoint, path: "/api/states/\(id)")
         return try client.transport.decode(HAEntity.self, response)
     }
 
     func follow(_ ids: [String], at endpoint: HAEndpoint,
                 onHealth: @Sendable () async -> Void,
                 onStates: @Sendable ([String: HAEntity]) async -> Void) async throws {
-        let socket = try await client.socket(endpoint, configuration: configuration)
+        let socket = try await client.socket(endpoint)
         defer { socket.close() }
         let subscriptionID = HAJSON.number(1)
         if !ids.isEmpty {
@@ -134,7 +133,7 @@ struct HAReadAPI: Sendable {
                 "start_date_time": .string(dateFormatter.string(from: today)),
                 "end_date_time": .string(dateFormatter.string(from: end))
             ])
-            let raw = try await client.request(endpoint, configuration: configuration, path: "/api/services/calendar/get_events",
+            let raw = try await client.request(endpoint, path: "/api/services/calendar/get_events",
                                                query: [.init(name: "return_response", value: nil)], json: request)
             let response = try client.transport.decode(HAJSON.self, raw)
             guard let calendars = response["service_response"]?.object else { throw HAError.invalidResponse }

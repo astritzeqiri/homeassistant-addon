@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_point_in_utc_time, async_track_time_interval
 from homeassistant.helpers.storage import Store
@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .core import storage, waste
 from .custom_runtime import CustomActivities
-from .core.contract import ContractError
+from .core.contract import ContractError, ordered_kinds
 from .core.engine import Engine, ProviderResult
 
 LOG = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ CONF_PROVIDER_TOKEN = "provider_token"
 CONF_PROVIDER_ENVIRONMENT = "provider_environment"
 WASTE_INTERVAL = timedelta(minutes=15)
 DUE_INTERVAL = timedelta(seconds=60)
+ACKNOWLEDGEMENT_TIMEOUT = timedelta(seconds=15)
 
 
 def provider_url_allowed(url: str) -> bool:
@@ -99,6 +100,7 @@ class Runtime:
         self._unsubs: list[CALLBACK_TYPE] = []
         self._next_waste: CALLBACK_TYPE | None = None
         self._waste_lock = asyncio.Lock()
+        self._save_lock = asyncio.Lock()
 
     @property
     def provider_environment(self) -> str | None:
@@ -136,7 +138,21 @@ class Runtime:
 
     async def _save(self) -> None:
         assert self.engine is not None
-        await self.store.async_save(self.engine.data)
+        async with self._save_lock:
+            await self.store.async_save(self.engine.data)
+
+    async def _save_acknowledgement(self) -> None:
+        assert self.engine is not None
+        async with self._save_lock:
+            if self.hass.state != CoreState.running:
+                raise ContractError("unavailable", "the acknowledgement could not be saved")
+            await self.store.async_save(self.engine.data)
+            # HA Store logs write failures without raising them. Read back before
+            # reporting that the acknowledgement is saved.
+            saved = await self.store.async_load()
+            if (self.hass.state != CoreState.running or saved is None
+                    or saved.get("waste_acknowledgements") != self.engine.data["waste_acknowledgements"]):
+                raise ContractError("unavailable", "the acknowledgement could not be saved")
 
     async def _due(self, _now: datetime) -> None:
         if self.engine:
@@ -147,10 +163,47 @@ class Runtime:
 
     async def configure_waste(self, raw: dict[str, Any]) -> dict[str, Any]:
         assert self.engine is not None
-        config = waste.validate_config(raw, self.engine.data["devices"])
-        self.engine.data["waste"] = config
-        await self._save()
+        async with self._waste_lock:
+            previous = self.engine.data["waste"]
+            if set(raw) == {"device_id", "acknowledgement"}:
+                if not previous["enabled"] or raw["device_id"] != previous["device_id"]:
+                    raise ContractError("not_allowed", "enable waste reminders on this phone first")
+                raw = {**previous, **raw}
+            elif raw.get("device_id") == previous["device_id"]:
+                raw = {"acknowledgement": previous["acknowledgement"], **raw}
+            config = waste.validate_config(raw, self.engine.data["devices"])
+            self.engine.data["waste"] = config
+            await self._save()
         return await self.reconcile_waste()
+
+    async def acknowledge_waste(self, user_id: str, device_id: str, installation_id: str, lifecycle_id: str,
+                                items: list[str], *, commit: bool) -> dict[str, str]:
+        assert self.engine is not None
+        expires_at = dt_util.utcnow() + ACKNOWLEDGEMENT_TIMEOUT
+        displayed = ordered_kinds(items)
+        async with self._waste_lock:
+            config = self.engine.data["waste"]
+            if (installation_id != self.engine.installation_id or config["device_id"] != device_id
+                    or not config["enabled"] or config["acknowledgement"] == "off"):
+                return {"status": "closed"}
+            self.engine.device_status(user_id, device_id)
+            zone = self.hass.config.time_zone
+            pickups = await self._pickups(config, ZoneInfo(zone))
+            current = waste.plan(dt_util.utcnow(), zone, pickups or [], config)
+            eligible = current.items if current.active else ()
+            if pickups is None:
+                eligible = None
+            result = await self.engine.acknowledge_waste(
+                user_id, device_id, installation_id, lifecycle_id, displayed,
+                current.collection_date, eligible, current.window_end, expires_at=expires_at, commit=commit,
+                save_acknowledgement=self._save_acknowledgement,
+            )
+        if commit and result["status"] == "acknowledged":
+            # The acknowledgement is already durable. Reconcile independently of
+            # this socket so the provider cannot delay its confirmation.
+            self.entry.async_create_background_task(self.hass, self.reconcile_waste(),
+                                                    "home_live_activities waste acknowledgement")
+        return result
 
     async def reconcile_waste(self) -> dict[str, Any]:
         assert self.engine is not None

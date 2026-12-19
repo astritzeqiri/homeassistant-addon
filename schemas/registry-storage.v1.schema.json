@@ -11,7 +11,8 @@
     "removed_devices",
     "activities",
     "waste",
-    "custom"
+    "custom",
+    "waste_acknowledgements"
   ],
   "properties": {
     "installation_id": {
@@ -439,6 +440,10 @@
                           },
                           "prepared": {
                             "type": "boolean"
+                          },
+                          "acknowledgementInstallationID": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{32}$"
                           }
                         }
                       }
@@ -683,7 +688,8 @@
         "start",
         "end",
         "ready_by",
-        "packaging"
+        "packaging",
+        "acknowledgement"
       ],
       "properties": {
         "enabled": {
@@ -734,6 +740,13 @@
             "bin",
             "bag"
           ]
+        },
+        "acknowledgement": {
+          "enum": [
+            "off",
+            "update",
+            "end"
+          ]
         }
       }
     },
@@ -771,6 +784,29 @@
               }
             }
           }
+        }
+      }
+    },
+    "waste_acknowledgements": {
+      "description": "Household acknowledgements keyed by the local collection date.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      },
+      "maxProperties": 31,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "bio",
+            "residual",
+            "paper",
+            "packaging",
+            "glass",
+            "hazardous"
+          ]
         }
       }
     }

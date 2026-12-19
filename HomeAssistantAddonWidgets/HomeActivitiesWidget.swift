@@ -6,15 +6,15 @@ import WidgetKit
 struct HomeActivitiesWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: HomeActivity.self) { context in
-            ActivityCard(payload: context.state.payload, stale: context.isStale, liveDemoID: demoID(context))
+            card(context)
                 .padding(14)
                 .activityBackgroundTint(ActivityPalette.panel)
-                .widgetURL(context.attributes.isDemo ? context.attributes.kind.demoURL : context.attributes.kind.remoteURL)
+                .widgetURL(destination(context))
         } dynamicIsland: { context in
             let payload = context.state.payload
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    ActivityCard(payload: payload, stale: context.isStale, liveDemoID: demoID(context), expanded: true)
+                    card(context, expanded: true)
                 }
             } compactLeading: {
                 ActivityMark(payload: payload, stale: context.isStale)
@@ -23,11 +23,20 @@ struct HomeActivitiesWidget: Widget {
             } minimal: {
                 ActivityMark(payload: payload, stale: context.isStale)
             }
-            .widgetURL(context.attributes.isDemo ? context.attributes.kind.demoURL : context.attributes.kind.remoteURL)
+            .widgetURL(destination(context))
         }
     }
 
-    private func demoID(_ context: ActivityViewContext<HomeActivity>) -> UUID? {
-        context.attributes.isDemo ? context.attributes.lifecycleID : nil
+    private func card(_ context: ActivityViewContext<HomeActivity>, expanded: Bool = false) -> some View {
+        ActivityCard(payload: context.state.payload, stale: context.isStale,
+                     liveDemoID: context.attributes.isDemo ? context.attributes.lifecycleID : nil, expanded: expanded,
+                     remoteWasteID: context.attributes.isDemo ? nil : context.attributes.lifecycleID,
+                     wasteFeedback: context.state.wasteFeedback)
+    }
+
+    private func destination(_ context: ActivityViewContext<HomeActivity>) -> URL? {
+        if context.attributes.isDemo { return context.attributes.kind.demoURL }
+        if case .waste(let pickup) = context.state.payload { return pickup.scheduleURL }
+        return context.attributes.kind.remoteURL
     }
 }

@@ -8,11 +8,12 @@ struct HomeAssistantAddonApp: App {
     @State private var remote: RemoteActivities
     @State private var tab = Tab.servers
     @State private var demoRoute: DemoRoute?
+    @State private var wasteSchedule: HAProfile?
 
     init() {
-        let hub = HAHub()
-        _home = State(initialValue: hub)
-        _remote = State(initialValue: RemoteActivities(hub: hub))
+        let remote = RemoteActivities.shared
+        _home = State(initialValue: remote.hub)
+        _remote = State(initialValue: remote)
     }
 
     var body: some Scene {
@@ -26,6 +27,9 @@ struct HomeAssistantAddonApp: App {
                     .tag(Tab.demo)
             }
             .environment(remote)
+            .sheet(item: $wasteSchedule) { profile in
+                WasteScheduleView(profile: profile)
+            }
             .task { await remote.run() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await remote.reconcile() } }
@@ -33,6 +37,12 @@ struct HomeAssistantAddonApp: App {
             .onOpenURL { url in
                 if url.scheme == "home-live", url.host == "waste" || url.host == "custom" {
                     tab = .servers
+                    if url.host == "waste", url.pathComponents.count == 2 {
+                        Task {
+                            await home.reload()
+                            wasteSchedule = remote.profile(forInstallation: url.lastPathComponent)
+                        }
+                    }
                     return
                 }
                 guard url.scheme == "home-live-demo", url.host == "activity" else { return }
