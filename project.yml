@@ -1,0 +1,96 @@
+name: HomeAssistantAddon
+options:
+  deploymentTarget:
+    iOS: "17.4"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: F6S2ZKW8YX
+    CODE_SIGN_STYLE: Automatic
+targets:
+  HomeAssistantAddon:
+    type: application
+    platform: iOS
+    sources:
+      - HomeAssistantAddon
+      - Shared
+    dependencies:
+      - target: HomeAssistantAddonWidgets
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    info:
+      path: HomeAssistantAddon/Info.plist
+      properties:
+        HAOAuthClientID: $(HA_OAUTH_CLIENT_ID)
+        HAOAuthCallbackURL: $(HA_OAUTH_CALLBACK_URL)
+        HAAPNsEnvironment: $(HA_APNS_ENVIRONMENT)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Only standard HTTPS/TLS: exempt from export-compliance paperwork.
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Find Home Assistant on your home network and connect to the server you choose.
+        NSBonjourServices:
+          - _home-assistant._tcp
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLSchemes:
+              - home-live-demo
+              - home-live
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.astritzeqiri.homeassistantaddon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_PREVIEWS: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Home Assistant Add-on
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+      configs:
+        Debug:
+          HA_APNS_ENVIRONMENT: development
+        Release:
+          HA_APNS_ENVIRONMENT: production
+    scheme:
+      gatherCoverageData: false
+      testTargets:
+        - HomeAssistantAddonTests
+  HomeAssistantAddonTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/iOS
+    dependencies:
+      - target: HomeAssistantAddon
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.astritzeqiri.homeassistantaddon.tests
+        TARGETED_DEVICE_FAMILY: "1,2"
+  HomeAssistantAddonWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - HomeAssistantAddonWidgets
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.astritzeqiri.homeassistantaddon.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGET_EXTENSION
+    info:
+      path: HomeAssistantAddonWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Home Live Activities
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

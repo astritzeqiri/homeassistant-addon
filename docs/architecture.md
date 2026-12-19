@@ -1,0 +1,223 @@
+# ADR 001 – Home Assistant Live Activities
+
+**Decision date** December 19, 2026  
+**Status** Adopted for the MVP plan. Household deployment details and live acceptance remain pending. See the [product brief](../home-live-activities-app-prompt.md) and [compatibility plan](compatibility.md).
+
+## Decision
+
+Build a native SwiftUI app and a WidgetKit extension, backed by a `home_live_activities` HA custom integration and a **single self-hosted APNs provider**. Ship the provider as a private Docker service first, with optional Home Assistant app packaging after the waste slice works. Target one household and personal development signing followed by internal TestFlight. The model scopes data by HA installation and recipient so it can accommodate more phones later.
+
+| Delivery option | Tradeoff | Decision |
+| --- | --- | --- |
+| HA integration sends APNs directly | An async HTTP/2 client such as HTTPX can do this without blocking HA's event loop when connection and signing lifetimes are managed correctly. It saves a service, but introduces APNs signing credentials and the APNs dependency stack into HA Core. | Keep one provider outside HA Core to isolate the signing key and transport dependencies. [HTTPX HTTP/2](https://www.python-httpx.org/http2/), [HA integration security](https://contributors.home-assistant.io/security/guides/integrations/) |
+| Private provider alongside HA | Adds a small deployment and a protected link. The provider can restart independently, and HA can retain authoritative state and retry scheduling. | Use a small async Python service with a pooled HTTPX HTTP/2 client and an established JOSE library. Require HTTP/2 for APNs connections. Use one fixed app topic and environment per provider configuration. [HTTPX async API](https://www.python-httpx.org/async/), [APNs requests](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) |
+| Hosted relay | Useful if a managed operator eventually needs to handle APNs credentials and delivery for many homes. It would add an external trust boundary and recurring operations. | Defer. Any future relay would require authenticated instance/device binding, revocation, per-instance quotas and rate limits, minimal retention, and a typed dispatch API. |
+
+## Components and ownership
+
+| Component | Responsibilities |
+| --- | --- |
+| iOS app | Browser onboarding, trusted endpoint profiles, Keychain, foreground HA reads and subscriptions, device registration and token synchronization, local demo, app-process intents, and reconciliation with `Activity.activities`. Use Swift concurrency to serialize OAuth refresh and app registration state. |
+| WidgetKit extension and shared Swift sources | Typed `ActivityAttributes`, versioned `ContentState`, distinct waste/printer/irrigation layouts, local timers, safe deep links, and bundled licensed or user-provided assets. Intent types can be shared across targets, with HA execution in the host app process. |
+| HA integration | Admin setup and options, identity and device binding, validated dispatch/command actions, mapping and scheduling, authoritative command outcomes, acknowledgement storage, a durable dispatch queue and activity registry, retention, and redacted diagnostics. Use async config entries, lifecycle cleanup, HA storage helpers and supported registries. |
+| APNs provider | Authenticate HA on a private HTTPS endpoint with a rotated service credential. Validate the dispatch envelope, enforce the configured topic/environment, bound request size and rate, hold the APNs signing key, and return a classified APNs result. Keep token and payload handling transient. |
+
+Keep `project.yml` and the existing app target at the project root. Add the widget target, shared Swift contracts and fixtures, `homeassistant/custom_components/home_live_activities/`, `provider/`, `schemas/`, and `examples/` as their slices land. Keep signing and configuration examples free of live values. Use typed Codable models, injectable transports and clocks, and an isolated test harness. [HA config entries](https://contributors.home-assistant.io/core/integrations/config-entries/), [HA diagnostics](https://contributors.home-assistant.io/core/integrations/diagnostics/), [WidgetKit intents](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities)
+
+### Connectivity
+
+HA reaches the provider over a private HTTPS link with certificate verification. The provider needs outbound access to APNs. The phone needs a separate route to HA for onboarding, registration and token upload, foreground configuration, logout, and commands. Existing update tokens can support HA-originated updates even while the phone cannot reach HA directly. A newly remote-started activity can miss its update token association during that outage. HA records that state with a bounded wait. Foreground WebSockets are for state display and close when the app leaves the foreground. [ActivityKit pushes](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications.md)
+
+| Phone route | Intended behavior |
+| --- | --- |
+| Home Wi-Fi | Use a confirmed TLS endpoint. Optional Bonjour browses `_home-assistant._tcp` using local network permission and the declared service type. The discovery result is a suggestion, and manual URL entry is always available. Plain HTTP is reserved for an explicitly enabled, isolated development environment with fixture accounts. |
+| Home Assistant Link, formerly Cloud | Use the verified HTTPS remote origin. Confirm that registration and actions work through the actual Link endpoint before offering automatic switching. |
+| VPN | Use the verified TLS HA hostname over the VPN. The user can reach HA remotely without publishing its HTTP service. |
+| HTTPS reverse proxy | Use a deliberately configured authenticated HA route with validated TLS, HA trusted proxies, and WebSocket forwarding. Keep the provider private and keep the phone API behind HA authentication. |
+
+[HA instance discovery](https://contributors.home-assistant.io/core/internals/instance-discovery/), [Apple local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), [HA remote access](https://www.home-assistant.io/docs/configuration/remote/), [HA security guidance](https://www.home-assistant.io/docs/configuration/securing/)
+
+## Credentials and trust boundaries
+
+| Credential or data | Owner and handling |
+| --- | --- |
+| HA user password and MFA | Entered on HA's login page in `ASWebAuthenticationSession`. |
+| OAuth state, PKCE verifier, and authorization code | App memory for one short-lived sign-in attempt. Use system-provided randomness and hashing. Require an exact callback origin and path, consume the transaction once, validate returned state, and exchange the code on the original verified HTTPS HA origin. |
+| HA refresh and access tokens | Store each endpoint's refresh token in app-only, device-bound Keychain using After First Unlock so a permitted background token sync can work after the first unlock. Keep access tokens transient and honor server expiry. Until first unlock, token upload waits. User action execution still follows the surface's authentication and unlock requirement. |
+| Installation and device binding | HA generates an installation identifier and device record scoped to the authenticated user. Require authenticated ownership checks for writes. Treat HA entity IDs, device records, business keys, and ActivityKit IDs as distinct identifiers. |
+| ActivityKit push tokens | App obtains them from ActivityKit and uploads them to the bound HA record over authenticated HTTPS. HA stores the active token generation by environment and scope; the provider receives only the token required for a dispatch. Redact from logs, diagnostics, and screenshots. |
+| Provider service credential and APNs key | HA and the provider hold the service credential. The separately mounted APNs key, key ID and team settings belong in the provider. Use Apple provider-token authentication through a maintained library, and rotate secrets through the operator's secret store. |
+
+[HA authentication and token revocation](https://contributors.home-assistant.io/core/internals/auth-api/), [Apple Keychain accessibility](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly.md), [APNs authentication](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
+
+### Browser login and endpoint profiles
+
+Use a developer-controlled HTTPS host with exact URLs such as `https://app.example.org/oauth/client.json` and `https://app.example.org/oauth/callback`. Host the client-ID JSON at a direct HTTPS 200 response using its exact URL as `client_id` and list the absolute callback in `redirect_uris`. A same-host and same-port callback follows HA's default origin rule. HA can discover a declared cross-origin callback from the same client-ID document if that becomes necessary. Register the associated HTTPS host with Xcode's `webcredentials` entitlement and publish the matching app identifier in the host's Apple association file. Keep the website static and keep authentication codes out of access logs. [HA client ID rules](https://contributors.home-assistant.io/core/internals/auth-api/#your-client-id), [Apple HTTPS callback](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:)?language=objc), [Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains.md)
+
+Use bearer authentication for targeted REST reads and HA's documented `auth_required` / `auth` WebSocket exchange for foreground updates. Restore a fresh snapshot after reconnect with bounded exponential backoff and jitter. Refresh before expiry, using a single concurrent refresh per endpoint. On a confirmed auth rejection, refresh once for replay-safe requests. A command with an ambiguous outcome goes through reconciliation even if the session also needs refresh. Route to reauthorization if HA rejects the refresh token. [HA REST API](https://contributors.home-assistant.io/core/internals/rest-api/), [HA WebSocket API](https://contributors.home-assistant.io/core/internals/websocket-api/), [HA authentication](https://contributors.home-assistant.io/core/internals/auth-api/)
+
+### Threat model
+
+| Threat | Control |
+| --- | --- |
+| Wrong HA host, malicious discovery advert, captive portal, or redirect | Treat discovery and user-entered origins as untrusted until confirmed. Require valid TLS and same-origin API requests. Block authorization forwarding across origin, redirects that leave the trusted origin, and silent scheme downgrades. For secondary URLs, require separate OAuth login. Verify that both origins can read the same short-lived, user-bound proof generated on the established installation before enrolling the second endpoint. Use distinct per-origin credentials even after verification. |
+| Login CSRF or callback mix-up | One-time state and S256 PKCE, exact registered HTTPS callback and pinned transaction origin. Check metadata for S256 and validate endpoint origins. Exchange and revoke tokens at the origin that issued them. |
+| Cross-user, cross-device, or arbitrary physical command | Require HA authentication, verify the invoking user and then the instance/device/activity binding, and resolve opaque action IDs through an HA admin-configured allowlist. Check HA permissions and live equipment state. A normal HA access token has the user's HA permissions. The app allowlist controls this integration's command endpoint. |
+| Duplicate command, stale state, or uncertain transmission | Reserve a durable request ID before invocation, serialize conflicting commands per target, and check current HA state. After an ambiguous response, reconcile actual equipment state before another command. Reject expired intents and offline commands at execution time. |
+| Push spam, token theft, payload disclosure, or provider exposure | Keep the provider private, authenticate its caller, apply bounded quotas and a fixed APNs topic/environment, and redact secrets. APNs and the Lock Screen receive minimal content. Hide printer job names by default and use harmless display/asset identifiers and time values. |
+| Revoked session or retired device | Reject revoked HA sessions on command and token endpoints. Bind push registrations to the owning session where supported and validate revocation before dispatch. Verify the supported HA session-context lookup in Phase 3. Use bounded registration expiry and explicit device removal for cleanup if no supported revocation lookup exists. Treat an already accepted push as best effort and end where possible. |
+
+[HA integration permission checks](https://contributors.home-assistant.io/security/guides/integrations/), [HA authentication](https://contributors.home-assistant.io/core/internals/auth-api/), [Apple App Intent authentication](https://developer.apple.com/documentation/appintents/intentauthenticationpolicy.md)
+
+## Lifecycle and command contract
+
+- Use explicit HA actions `home_live_activities.start`, `.update`, and `.end`. Admin configuration selects recipient, sources, enable flags, and action mappings. Phone registration and commands use authenticated integration endpoints with separate ownership checks. Existing Companion `notify.mobile_app_<device>` maps to a registered recipient, stable `tag` to a scoped business key, `live_update: true` to typed start/update, and `clear_notification` to end with dismissal policy. Keep existing automations available for reversible cutover. [Companion Live Activities](https://companion.home-assistant.io/docs/notifications/live-activities/)
+- Version the HA request, persisted record, and APNs wire shapes independently. Use `(installation, recipient, activity key)` as the logical identity and a server-issued lifecycle ID for each start. Put an opaque lifecycle ID and activity type in immutable attributes. Store ActivityKit ID and update-token generation separately. Carry request IDs, expiry and event order in dispatch records. Keep terminal records long enough to reject bounded retries and expired updates. Publish byte-checked APNs fixtures against the Swift models in Phase 3.
+- The app reconciles current activities and starts token observers on launch and system-granted background execution. A remote start can render before an update token is available. While awaiting the token, coalesce to the latest state and retain any pending end. Send a valid terminal state when the token arrives, or record expiry when the delivery window closes. Treat an accepted or ambiguous start as pending device evidence and suppress blind retransmission. Reconcile duplicate device activities by lifecycle ID when the app can observe them.
+- Use `apns-push-type: liveactivity`, the host app's bundle-derived topic, the matching APNs environment, and Unix-second timestamps in `aps`. Preserve event order, coalesce same-second updates, set bounded APNs expiry and meaningful `stale-date` values, and include final content state and the dismissal policy for end. Remove only the matching invalid token generation on APNs `410` and back off eligible transient responses within each request's deadline. Prefer device-local timers and restrained push frequency. Apple's native `relevance-score` orders this app's activities. Any Companion normalized score would need an explicit conversion and is outside the MVP contract. [ActivityKit push payloads and priority](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications.md), [APNs response classification](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns), [Companion Live Activities](https://companion.home-assistant.io/docs/notifications/live-activities/)
+- Report scheduled, awaiting update token, APNs accepted/rejected, observed by app, and expired as separate conditions. A provider response confirms the APNs request result. A phone observation confirms what the app could observe. Apply the same distinction between HA command acknowledgement and verified equipment state.
+
+### Waste slice defaults
+
+Use the collection's calendar date in the HA instance's IANA timezone. Query `calendar.get_events` with response data or read the configured aggregate sensor. Normalize both into eligible pickup kinds, evaluate at 15:00 on the preceding local day, and use an explicit 23:00 terminal deadline with no fresh starts after expiry. For HA restart, reconcile the persisted window and current source. Use calendar-day arithmetic across DST. Keep the normal waste reminder and all calendar data through migration. Combine bio, residual, paper and packaging for the selected phone, retaining glass and hazardous waste in the data model with default reminders disabled. [HA calendar action](https://www.home-assistant.io/actions/calendar.get_events/), [HA REST action responses](https://contributors.home-assistant.io/core/internals/rest-api/)
+
+Default to **household-shared acknowledgement** because putting the bins out changes the physical state for everyone. Persist by installation, collection date, and acknowledged waste kinds. Scope queries and updates to configured recipients and their authorized users. Default to an acknowledged state on the activity until the normal cutoff, with an end-on-acknowledge option. Keep the user preference open for confirmation before enabling the action for the household.
+
+### Activities defined in Home Assistant
+
+Decided 2026-12-19 with the user: waste, printer and irrigation keep their designed layouts, and every other activity is defined in Home Assistant's `configuration.yaml`, then drawn by one generic `custom` activity type built from fixed blocks: title, subtitle, SF Symbol, named accent, status, progress, timer, up to four rows, and compact text. New activities therefore need no app release. New blocks, images and buttons still do, because ActivityKit renders only compiled SwiftUI. The app reports `activity_types` and `custom_layout` when it registers, and HA does not start an activity on a phone that cannot draw it (`not_supported_by_app`). The app ignores unknown fields and falls back on unknown styles and accents. See [custom-activities.md](custom-activities.md).
+
+## Sequence diagrams
+
+### 1. Onboarding and authorization
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant App as iPhone app
+    participant HA as Confirmed HA origin
+    participant Browser as ASWebAuthenticationSession
+    participant Keychain
+    User->>App: Choose and confirm HTTPS origin
+    App->>HA: Read authorization server metadata
+    HA-->>App: S256 support and authorization endpoints
+    App->>Browser: Open HA authorize URL with state and S256 challenge
+    User->>Browser: Sign in and complete HA MFA
+    Browser->>HA: Complete HA authorization
+    Browser-->>App: Associated HTTPS callback with code and state
+    App->>App: Verify callback, origin and one-time state
+    App->>HA: Exchange code with client ID and verifier
+    HA-->>App: Access and refresh tokens
+    App->>Keychain: Save origin-scoped refresh token
+    App->>HA: Test authenticated connection
+```
+
+### 2. Device and push-token registration
+
+```mermaid
+sequenceDiagram
+    participant App as iPhone app
+    participant Kit as ActivityKit
+    participant HA as HA integration
+    App->>Kit: Read authorization status and observe push-to-start token
+    App->>HA: Register device with HA session and provisioned environment
+    HA-->>App: Bound device and installation identifiers
+    Kit-->>App: Current or rotated start token
+    App->>HA: Upsert current token for the bound device
+    HA-->>App: Registration health and token acknowledgement
+```
+
+### 3. Automatic remote start and update-token association
+
+```mermaid
+sequenceDiagram
+    participant HA as HA scheduler and registry
+    participant Provider
+    participant APNs
+    participant Kit as Device ActivityKit
+    participant App as iPhone app
+    HA->>HA: Reserve lifecycle and persist start dispatch
+    HA->>Provider: Send typed start with registered start token
+    Provider->>APNs: Submit ActivityKit start
+    APNs-->>Provider: Request result
+    Provider-->>HA: Classified result
+    APNs-->>Kit: Deliver start when possible
+    Kit-->>App: Activity and update token in available runtime
+    App->>HA: Associate lifecycle, ActivityKit ID and token
+    HA-->>App: Bound token acknowledgement
+```
+
+### 4. Update and end
+
+```mermaid
+sequenceDiagram
+    participant Source as HA state or schedule
+    participant HA as HA integration
+    participant Provider
+    participant APNs
+    participant Kit as Device ActivityKit
+    Source->>HA: Meaningful state change or terminal deadline
+    HA->>HA: Apply ordered transition and coalesce updates
+    alt Current update token is available
+        HA->>Provider: Submit update or end with final state
+        Provider->>APNs: Send ActivityKit event
+        APNs-->>Provider: Request result
+        Provider-->>HA: Classified result
+        APNs-->>Kit: Apply event if delivered and current
+    else Awaiting update token
+        HA->>HA: Keep latest state or pending end until deadline
+    end
+```
+
+### 5. User presses a Live Activity button
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant iOS
+    participant App as App-process intent
+    participant HA as HA command endpoint
+    participant State as HA state and configured script
+    User->>iOS: Tap a supported control
+    iOS->>User: Require authentication and unlock if locked
+    iOS->>App: Run LiveActivityIntent
+    App->>HA: Submit authenticated action ID and command ID
+    HA->>HA: Validate ownership, allowlist, expiry and request ID
+    HA->>State: Check current state and invoke eligible command
+    State-->>HA: Service result and observable state
+    HA-->>App: Verified outcome, failure or uncertain result
+    App-->>iOS: Present feedback and reconcile activity state
+```
+
+### 6. Logout, device removal, and revocation
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant App as iPhone app
+    participant HA as HA integration and auth
+    participant Provider
+    User->>App: Log out and remove device
+    App->>HA: Revoke device binding with current session
+    HA->>HA: Disable new dispatches and cancel pending work
+    opt Existing activity can still be ended
+        HA->>Provider: Submit final end using current update token
+    end
+    HA->>HA: Purge tokens and keep bounded tombstone
+    App->>HA: Revoke each origin's refresh token at its issuing origin
+    App->>App: End local activities and clear credentials
+    Note over User,HA: Offline logout clears the phone. Remove any remaining binding from HA administration.
+```
+
+## Vertical slices and exit gates
+
+| Phase | Working slice and exit gate |
+| --- | --- |
+| 1 – Offline demo | Generate the widget target and shared Swift models, then run all three local layouts and fixtures with start/update/end on a physical iPhone. Use fixture-only intents and no HA/APNs credentials. |
+| 2 – Connection | Ship one trusted HTTPS origin and MFA first, then entity discovery, reads, reconnect, logout, and independently authenticated alternate origins. Implement the minimal HA identity endpoint with the alternate-origin slice. Verify the supported HA versions and mismatched-server cases on disposable instances. |
+| 3 – Remote waste | Run one HA instance, one iPhone, the private provider, and one merged waste reminder end to end. Confirm off toggle, empty/excluded days, duplicate suppression, token race, 23:00 end, and diagnostics with APNs sandbox and then TestFlight production. |
+| 4 – Commands | Add persistent waste acknowledgement first, then printer pause/resume and irrigation stop/extend. Verify supported lock states, authenticated cancellation, idempotency, actual equipment state, and timeout reconciliation under supervised conditions. |
+| 5 – Remote equipment | Use meaningful printer and irrigation events and prove concurrent activities, configured termination, and stale/error behavior. |
+| 6 – Release and migration | Finish accessibility and privacy checks, setup and rollback documentation, signing/distribution, and an opt-in single-feature cutover before migrating other automations. |
+
+The initial scope assumes a personal TestFlight pilot with one recipient and iOS 17.4 or newer. Confirm the test iPhone and OS, Apple Developer team access, developer-controlled callback host, test HA version and connectivity, and household acknowledgement semantics before the dependent live checks. Get explicit approval before deploying infrastructure, changing a live HA instance, sending a real push, or controlling equipment.

@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Live Activities",
+        "description": "Allow the iPhone app to verify its addresses, register this phone for Live Activities, and receive pushes through your private APNs provider. Pushes stay off until the provider is configured in the integration options."
+      }
+    },
+    "abort": {
+      "already_configured": "Home Live Activities is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Private APNs provider",
+        "data": {
+          "provider_url": "Provider URL",
+          "provider_token": "Provider service credential",
+          "provider_environment": "APNs environment"
+        },
+        "data_description": {
+          "provider_url": "HTTPS address of your provider. Plain HTTP is accepted only for a provider on this host's loopback interface.",
+          "provider_environment": "Development for Xcode builds, production for TestFlight."
+        }
+      }
+    },
+    "error": {
+      "insecure_url": "Use HTTPS, or HTTP to a loopback address on this host.",
+      "short_token": "Use the provider's service credential of at least 32 characters."
+    }
+  },
+  "services": {
+    "start": {
+      "name": "Start Live Activity",
+      "description": "Start a waste or custom Live Activity on a registered phone (schema version 1)."
+    },
+    "update": {
+      "name": "Update Live Activity",
+      "description": "Update an open Live Activity. Ended activities are never reopened."
+    },
+    "end": {
+      "name": "End Live Activity",
+      "description": "End a Live Activity with its dismissal policy."
+    },
+    "reload": {
+      "name": "Reload activities",
+      "description": "Read the activities defined under home_live_activities in configuration.yaml and apply them."
+    },
+    "list_activities": {
+      "name": "List activities",
+      "description": "Show the defined activities, their current state and the registered phones."
+    }
+  }
+}

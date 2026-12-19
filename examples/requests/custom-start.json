@@ -1,0 +1,28 @@
+{
+  "activity_key": "custom:washer:20261220T140000Z",
+  "activity_type": "custom",
+  "content": {
+    "accent": "teal",
+    "progress": 0.35,
+    "rows": [
+      {
+        "label": "Spin",
+        "value": "1200 rpm"
+      }
+    ],
+    "status": "Washing",
+    "style": "progress",
+    "subtitle": "Cotton 40°",
+    "symbol": "washer.fill",
+    "template": "washer",
+    "timer": {
+      "counts_down": true,
+      "end": "2026-12-20T15:10:00Z"
+    },
+    "title": "Washing machine"
+  },
+  "deadline": "2026-12-20T22:00:00Z",
+  "device_id": "0123456789abcdef0123456789abcdef",
+  "issued_at": "2026-12-20T14:00:00Z",
+  "schema_version": 1
+}

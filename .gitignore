@@ -1,0 +1,16 @@
+.DS_Store
+Config/Local.xcconfig
+__pycache__/
+xcuserdata/
+DerivedData/
+build/
+# Signing material and secrets stay out of the repository.
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+*.pem
+.env
+*.env
+!provider/provider.env.example
+.venv/

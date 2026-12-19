@@ -1,0 +1,17 @@
+{
+  "activity_key": "custom:washer:20261220T140000Z",
+  "activity_type": "custom",
+  "content": {
+    "accent": "green",
+    "status": "Done",
+    "style": "standard",
+    "subtitle": "Ready to unload",
+    "symbol": "checkmark.circle.fill",
+    "template": "washer",
+    "title": "Washing machine"
+  },
+  "device_id": "0123456789abcdef0123456789abcdef",
+  "dismissal": "default",
+  "issued_at": "2026-12-20T15:10:00Z",
+  "schema_version": 1
+}

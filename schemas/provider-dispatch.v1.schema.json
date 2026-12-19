@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/home-live-activities/provider-dispatch.v1.json",
+  "title": "HA-to-provider dispatch envelope, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "dispatch_id",
+    "environment",
+    "token_kind",
+    "token",
+    "event",
+    "timestamp",
+    "expires_at",
+    "priority",
+    "content_state"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "dispatch_id": {
+      "type": "string",
+      "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+    },
+    "environment": {
+      "enum": [
+        "development",
+        "production"
+      ]
+    },
+    "token_kind": {
+      "enum": [
+        "push_to_start",
+        "update"
+      ]
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2}){8,200}$"
+    },
+    "event": {
+      "enum": [
+        "start",
+        "update",
+        "end"
+      ]
+    },
+    "timestamp": {
+      "type": "integer",
+      "description": "Unix seconds"
+    },
+    "expires_at": {
+      "type": "integer"
+    },
+    "priority": {
+      "enum": [
+        5,
+        10
+      ]
+    },
+    "content_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "payload"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "waste"
+              ],
+              "properties": {
+                "waste": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items",
+                    "readyBy",
+                    "packaging",
+                    "prepared"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "bio",
+                          "residual",
+                          "paper",
+                          "packaging",
+                          "glass",
+                          "hazardous"
+                        ]
+                      }
+                    },
+                    "readyBy": {
+                      "type": "number",
+                      "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                    },
+                    "packaging": {
+                      "enum": [
+                        "bin",
+                        "bag"
+                      ]
+                    },
+                    "prepared": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "custom"
+              ],
+              "properties": {
+                "custom": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "template",
+                    "style",
+                    "title",
+                    "accent"
+                  ],
+                  "description": "Swift CustomActivity. The app ignores unknown fields and falls back on unknown styles and accents.",
+                  "properties": {
+                    "template": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    },
+                    "style": {
+                      "enum": [
+                        "standard",
+                        "progress",
+                        "timer",
+                        "list"
+                      ]
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40
+                    },
+                    "subtitle": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "symbol": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                      "maxLength": 48,
+                      "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                    },
+                    "accent": {
+                      "enum": [
+                        "blue",
+                        "teal",
+                        "green",
+                        "yellow",
+                        "orange",
+                        "red",
+                        "pink",
+                        "purple",
+                        "indigo",
+                        "gray"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 24
+                    },
+                    "progress": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "description": "Fraction from 0 to 1"
+                    },
+                    "timer": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "end",
+                        "countsDown"
+                      ],
+                      "properties": {
+                        "end": {
+                          "type": "number",
+                          "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                        },
+                        "start": {
+                          "type": "number",
+                          "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                        },
+                        "countsDown": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "rows": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "value"
+                        ],
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 32
+                          },
+                          "symbol": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                            "maxLength": 48,
+                            "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                          }
+                        }
+                      }
+                    },
+                    "compact": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 10
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "attributes_type": {
+      "const": "HomeActivity"
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lifecycleID",
+        "kind",
+        "isDemo"
+      ],
+      "properties": {
+        "lifecycleID": {
+          "type": "string",
+          "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+        },
+        "kind": {
+          "enum": [
+            "waste",
+            "printer",
+            "irrigation",
+            "custom"
+          ]
+        },
+        "isDemo": {
+          "const": false
+        }
+      }
+    },
+    "alert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "body"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "input_push_token": {
+      "const": true
+    },
+    "stale_date": {
+      "type": "integer"
+    },
+    "dismissal_date": {
+      "type": "integer"
+    }
+  }
+}

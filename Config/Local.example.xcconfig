@@ -1,0 +1,7 @@
+// Copy to Config/Local.xcconfig and set the URLs for your associated domain.
+HA_URL_SLASH = /
+HA_OAUTH_CLIENT_ID = https:$(HA_URL_SLASH)/app.example.org/oauth/client.json
+HA_OAUTH_CALLBACK_URL = https:$(HA_URL_SLASH)/app.example.org/oauth/callback
+HA_OAUTH_CALLBACK_HOST = app.example.org
+// Adds the OAuth callback's associated domain to the push entitlement.
+HA_APP_ENTITLEMENTS = Config/AssociatedDomains.entitlements

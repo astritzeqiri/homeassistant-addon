@@ -1,0 +1,36 @@
+name: Home Live Activities Push
+version: "0.2.0"
+slug: home_live_activities_push
+description: Private APNs provider for the Home Live Activities integration.
+arch:
+  - aarch64
+  - amd64
+startup: services
+boot: auto
+# Home Assistant Core also uses the host network on Home Assistant OS, so the
+# integration reaches the provider at http://127.0.0.1:<port>. Nothing listens
+# on another interface.
+host_network: true
+map:
+  - type: addon_config
+    read_only: true
+options:
+  apns_environment: development
+  transport: fixture
+  apns_bundle_id: ""
+  apns_team_id: ""
+  apns_key_id: ""
+  apns_key_file: AuthKey.p8
+  service_token: ""
+  port: 8443
+  rate_per_minute: 120
+schema:
+  apns_environment: list(development|production)
+  transport: list(fixture|apns)
+  apns_bundle_id: str
+  apns_team_id: str
+  apns_key_id: str
+  apns_key_file: str
+  service_token: password
+  port: port
+  rate_per_minute: int(10,1000)

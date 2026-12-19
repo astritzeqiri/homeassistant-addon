@@ -1,0 +1,54 @@
+{
+  "body": {
+    "aps": {
+      "alert": {
+        "body": "Cotton 40°",
+        "title": "Washing machine"
+      },
+      "attributes": {
+        "isDemo": false,
+        "kind": "custom",
+        "lifecycleID": "0F6C2B9A-8E4D-4F30-92AB-45CD6F1C2B9A"
+      },
+      "attributes-type": "HomeActivity",
+      "content-state": {
+        "payload": {
+          "custom": {
+            "accent": "teal",
+            "progress": 0.35,
+            "rows": [
+              {
+                "label": "Spin",
+                "value": "1200 rpm"
+              }
+            ],
+            "status": "Washing",
+            "style": "progress",
+            "subtitle": "Cotton 40°",
+            "symbol": "washer.fill",
+            "template": "washer",
+            "timer": {
+              "countsDown": true,
+              "end": 819472200
+            },
+            "title": "Washing machine"
+          }
+        },
+        "schemaVersion": 1
+      },
+      "event": "start",
+      "input-push-token": 1,
+      "stale-date": 1797804000,
+      "timestamp": 1797775200
+    }
+  },
+  "headers": {
+    "apns-expiration": "1797804000",
+    "apns-id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+    "apns-priority": "10",
+    "apns-push-type": "liveactivity",
+    "apns-topic": "com.example.homeassistantaddon.push-type.liveactivity",
+    "authorization": "bearer <provider-jwt>",
+    "content-type": "application/json"
+  }
+}

@@ -1,0 +1,5 @@
+// Push entitlement only. Local.xcconfig switches to the variant that also
+// declares the OAuth callback's associated domain.
+HA_APP_ENTITLEMENTS = Config/App.entitlements
+#include? "Local.xcconfig"
+CODE_SIGN_ENTITLEMENTS = $(HA_APP_ENTITLEMENTS)

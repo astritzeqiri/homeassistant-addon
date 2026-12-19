@@ -1,0 +1,37 @@
+{
+  "content_state": {
+    "payload": {
+      "custom": {
+        "accent": "teal",
+        "progress": 0.8,
+        "rows": [
+          {
+            "label": "Spin",
+            "value": "1200 rpm"
+          }
+        ],
+        "status": "Spinning",
+        "style": "progress",
+        "subtitle": "Cotton 40°",
+        "symbol": "washer.fill",
+        "template": "washer",
+        "timer": {
+          "countsDown": true,
+          "end": 819472200
+        },
+        "title": "Washing machine"
+      }
+    },
+    "schemaVersion": 1
+  },
+  "dispatch_id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+  "environment": "development",
+  "event": "update",
+  "expires_at": 1797804000,
+  "priority": 5,
+  "schema_version": 1,
+  "stale_date": 1797804000,
+  "timestamp": 1797775200,
+  "token": "a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2",
+  "token_kind": "update"
+}

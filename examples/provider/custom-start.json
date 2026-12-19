@@ -1,0 +1,48 @@
+{
+  "alert": {
+    "body": "Cotton 40°",
+    "title": "Washing machine"
+  },
+  "attributes": {
+    "isDemo": false,
+    "kind": "custom",
+    "lifecycleID": "0F6C2B9A-8E4D-4F30-92AB-45CD6F1C2B9A"
+  },
+  "attributes_type": "HomeActivity",
+  "content_state": {
+    "payload": {
+      "custom": {
+        "accent": "teal",
+        "progress": 0.35,
+        "rows": [
+          {
+            "label": "Spin",
+            "value": "1200 rpm"
+          }
+        ],
+        "status": "Washing",
+        "style": "progress",
+        "subtitle": "Cotton 40°",
+        "symbol": "washer.fill",
+        "template": "washer",
+        "timer": {
+          "countsDown": true,
+          "end": 819472200
+        },
+        "title": "Washing machine"
+      }
+    },
+    "schemaVersion": 1
+  },
+  "dispatch_id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+  "environment": "development",
+  "event": "start",
+  "expires_at": 1797804000,
+  "input_push_token": true,
+  "priority": 10,
+  "schema_version": 1,
+  "stale_date": 1797804000,
+  "timestamp": 1797775200,
+  "token": "a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2a1b2",
+  "token_kind": "push_to_start"
+}

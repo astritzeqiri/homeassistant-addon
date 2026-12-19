@@ -1,0 +1,31 @@
+{
+  "body": {
+    "aps": {
+      "content-state": {
+        "payload": {
+          "custom": {
+            "accent": "green",
+            "status": "Done",
+            "style": "standard",
+            "subtitle": "Ready to unload",
+            "symbol": "checkmark.circle.fill",
+            "template": "washer",
+            "title": "Washing machine"
+          }
+        },
+        "schemaVersion": 1
+      },
+      "event": "end",
+      "timestamp": 1797775200
+    }
+  },
+  "headers": {
+    "apns-expiration": "1797804000",
+    "apns-id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+    "apns-priority": "10",
+    "apns-push-type": "liveactivity",
+    "apns-topic": "com.example.homeassistantaddon.push-type.liveactivity",
+    "authorization": "bearer <provider-jwt>",
+    "content-type": "application/json"
+  }
+}

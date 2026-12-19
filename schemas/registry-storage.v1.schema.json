@@ -1,0 +1,778 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/home-live-activities/registry-storage.v1.json",
+  "title": "Persisted registry, storage version 1",
+  "description": "Stored by HA's Store helper under .storage/home_live_activities.registry (private). Activity records are keyed '<device_id>|<activity_key>' inside one installation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "installation_id",
+    "devices",
+    "removed_devices",
+    "activities",
+    "waste",
+    "custom"
+  ],
+  "properties": {
+    "installation_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "registered_at",
+          "updated_at",
+          "name",
+          "app_id",
+          "environment",
+          "os_version",
+          "activities_enabled",
+          "push_to_start",
+          "push_to_start_generation"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "updated_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "development",
+              "production"
+            ]
+          },
+          "os_version": {
+            "type": "string"
+          },
+          "activities_enabled": {
+            "type": "boolean"
+          },
+          "push_to_start_generation": {
+            "type": "integer"
+          },
+          "push_to_start": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "token",
+              "generation",
+              "updated_at"
+            ],
+            "properties": {
+              "token": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "integer"
+              },
+              "updated_at": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+              }
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "activity_types",
+              "custom_layout"
+            ],
+            "description": "What the app on the phone can draw. Phones registered before minor version 2 support waste only.",
+            "properties": {
+              "activity_types": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string",
+                  "maxLength": 32
+                }
+              },
+              "custom_layout": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            }
+          }
+        }
+      }
+    },
+    "removed_devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+      }
+    },
+    "activities": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device_id",
+          "activity_key",
+          "activity_type",
+          "lifecycle_id",
+          "phase",
+          "status",
+          "created_at",
+          "updated_at",
+          "deadline",
+          "ended_at",
+          "content",
+          "content_state",
+          "attributes",
+          "alert",
+          "last_issued_at",
+          "activitykit_id",
+          "observed_at",
+          "device_state",
+          "update_token",
+          "update_token_generation",
+          "pending",
+          "outbox",
+          "request_ids",
+          "history"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "activity_key": {
+            "type": "string"
+          },
+          "activity_type": {
+            "enum": [
+              "waste",
+              "custom"
+            ]
+          },
+          "lifecycle_id": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "starting",
+              "active",
+              "ending",
+              "ended",
+              "expired",
+              "failed"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "updated_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "deadline": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "collection_date",
+                  "time_zone",
+                  "items"
+                ],
+                "properties": {
+                  "collection_date": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                    "description": "Calendar date in time_zone"
+                  },
+                  "ready_by_local_time": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "time_zone": {
+                    "type": "string",
+                    "description": "IANA name of the HA instance's time zone"
+                  },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "bio",
+                            "residual",
+                            "paper",
+                            "packaging",
+                            "glass",
+                            "hazardous"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "packaging": {
+                    "enum": [
+                      "bin",
+                      "bag"
+                    ]
+                  },
+                  "prepared": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "template",
+                  "title"
+                ],
+                "description": "Generic activity drawn from fixed blocks. progress style needs progress, timer style needs timer, list style needs rows.",
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  },
+                  "style": {
+                    "enum": [
+                      "standard",
+                      "progress",
+                      "timer",
+                      "list"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "subtitle": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "symbol": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                    "maxLength": 48,
+                    "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                  },
+                  "accent": {
+                    "enum": [
+                      "blue",
+                      "teal",
+                      "green",
+                      "yellow",
+                      "orange",
+                      "red",
+                      "pink",
+                      "purple",
+                      "indigo",
+                      "gray"
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24
+                  },
+                  "progress": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Fraction from 0 to 1"
+                  },
+                  "timer": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "end"
+                    ],
+                    "properties": {
+                      "end": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+                      },
+                      "start": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+                      },
+                      "counts_down": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "rows": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "label",
+                        "value"
+                      ],
+                      "properties": {
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 32
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 32
+                        },
+                        "symbol": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                          "maxLength": 48,
+                          "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                        }
+                      }
+                    }
+                  },
+                  "compact": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10
+                  }
+                }
+              }
+            ]
+          },
+          "content_state": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "payload"
+            ],
+            "properties": {
+              "schemaVersion": {
+                "const": 1
+              },
+              "payload": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "waste"
+                    ],
+                    "properties": {
+                      "waste": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "items",
+                          "readyBy",
+                          "packaging",
+                          "prepared"
+                        ],
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "enum": [
+                                "bio",
+                                "residual",
+                                "paper",
+                                "packaging",
+                                "glass",
+                                "hazardous"
+                              ]
+                            }
+                          },
+                          "readyBy": {
+                            "type": "number",
+                            "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                          },
+                          "packaging": {
+                            "enum": [
+                              "bin",
+                              "bag"
+                            ]
+                          },
+                          "prepared": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "custom"
+                    ],
+                    "properties": {
+                      "custom": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "template",
+                          "style",
+                          "title",
+                          "accent"
+                        ],
+                        "description": "Swift CustomActivity. The app ignores unknown fields and falls back on unknown styles and accents.",
+                        "properties": {
+                          "template": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                          },
+                          "style": {
+                            "enum": [
+                              "standard",
+                              "progress",
+                              "timer",
+                              "list"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 40
+                          },
+                          "subtitle": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "symbol": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                            "maxLength": 48,
+                            "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                          },
+                          "accent": {
+                            "enum": [
+                              "blue",
+                              "teal",
+                              "green",
+                              "yellow",
+                              "orange",
+                              "red",
+                              "pink",
+                              "purple",
+                              "indigo",
+                              "gray"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 24
+                          },
+                          "progress": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1,
+                            "description": "Fraction from 0 to 1"
+                          },
+                          "timer": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "end",
+                              "countsDown"
+                            ],
+                            "properties": {
+                              "end": {
+                                "type": "number",
+                                "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                              },
+                              "start": {
+                                "type": "number",
+                                "description": "Seconds since 2001-01-01T00:00:00Z, Foundation's default Date coding"
+                              },
+                              "countsDown": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "rows": {
+                            "type": "array",
+                            "maxItems": 4,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "label",
+                                "value"
+                              ],
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 32
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 32
+                                },
+                                "symbol": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9]+(\\.[a-z0-9]+){0,7}$",
+                                  "maxLength": 48,
+                                  "description": "SF Symbol name. An unknown name falls back to the house symbol."
+                                }
+                              }
+                            }
+                          },
+                          "compact": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 10
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "lifecycleID",
+              "kind",
+              "isDemo"
+            ],
+            "properties": {
+              "lifecycleID": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$"
+              },
+              "kind": {
+                "enum": [
+                  "waste",
+                  "printer",
+                  "irrigation",
+                  "custom"
+                ]
+              },
+              "isDemo": {
+                "const": false
+              }
+            }
+          },
+          "alert": {
+            "type": "object"
+          },
+          "last_issued_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "activitykit_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update_token": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "update_token_generation": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "outbox": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "request_ids": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "string"
+            }
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "waste": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "device_id",
+        "source",
+        "sensor",
+        "calendars",
+        "reminder_kinds",
+        "start",
+        "end",
+        "ready_by",
+        "packaging"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "enum": [
+            "sensor",
+            "calendars"
+          ]
+        },
+        "sensor": {
+          "type": "object"
+        },
+        "calendars": {
+          "type": "object"
+        },
+        "reminder_kinds": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "bio",
+              "residual",
+              "paper",
+              "packaging",
+              "glass",
+              "hazardous"
+            ]
+          }
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "ready_by": {
+          "type": "string"
+        },
+        "packaging": {
+          "enum": [
+            "bin",
+            "bag"
+          ]
+        }
+      }
+    },
+    "custom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs"
+      ],
+      "description": "Current run of each activity defined in configuration.yaml, keyed by its id.",
+      "properties": {
+        "runs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "started_at",
+              "sent_at"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^custom:[a-z][a-z0-9_]{0,31}:\\d{8}T\\d{6}Z$"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "sent_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

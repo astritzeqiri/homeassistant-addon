@@ -1,0 +1,26 @@
+{
+  "activity_key": "waste:2026-12-21",
+  "activity_type": "waste",
+  "content": {
+    "collection_date": "2026-12-21",
+    "items": [
+      {
+        "kind": "bio"
+      },
+      {
+        "kind": "paper"
+      },
+      {
+        "kind": "packaging"
+      }
+    ],
+    "packaging": "bin",
+    "prepared": false,
+    "ready_by_local_time": "06:00",
+    "time_zone": "Europe/Ljubljana"
+  },
+  "device_id": "0123456789abcdef0123456789abcdef",
+  "issued_at": "2026-12-20T16:30:00Z",
+  "request_id": "waste-update-1",
+  "schema_version": 1
+}

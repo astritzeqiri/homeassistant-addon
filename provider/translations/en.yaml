@@ -1,0 +1,28 @@
+configuration:
+  apns_environment:
+    name: APNs environment
+    description: development for Xcode builds, production for TestFlight and App Store builds.
+  transport:
+    name: Transport
+    description: fixture records requests and never contacts Apple. apns sends real pushes.
+  apns_bundle_id:
+    name: App bundle ID
+    description: The iOS app's bundle identifier.
+  apns_team_id:
+    name: Team ID
+    description: Your Apple Developer Team ID. Needed only with the apns transport.
+  apns_key_id:
+    name: Key ID
+    description: The ID of the APNs authentication key. Needed only with the apns transport.
+  apns_key_file:
+    name: Key file
+    description: File name of the .p8 key in this add-on's config folder.
+  service_token:
+    name: Service token
+    description: At least 32 random characters. Enter the same value in the integration's Configure dialog.
+  port:
+    name: Port
+    description: Loopback port the integration connects to.
+  rate_per_minute:
+    name: Requests per minute
+    description: Upper limit on dispatch requests.

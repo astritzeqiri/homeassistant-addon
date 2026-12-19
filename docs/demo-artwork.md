@@ -1,0 +1,7 @@
+# Demo artwork
+
+The five container images in [the shared asset catalog](../Shared/Assets.xcassets) are original images generated with the built-in ImageGen tool and prepared as small transparent PNGs for the app and widget. The demo uses an SF Symbol if a container image is unavailable. The printer and irrigation use SF Symbols. Review supplied photography and its distribution rights separately if it replaces these assets.
+
+## Generation prompt
+
+> Create one production sprite sheet for a SwiftUI home waste collection Live Activity using transparent alpha. Exactly five separate isolated product photograph cutouts in a single horizontal row within a 3:2 landscape image. Align centers at x=10%, 30%, 50%, 70%, 90% and y=50%, with generous empty vertical gutters between objects and no overlaps. In order: brown European plastic wheelie bin with brown lid, matte charcoal black wheelie bin with black lid, green-bodied wheelie bin with green lid, charcoal wheelie bin with clearly bright yellow lid, pale yellow translucent tied recycling sack. All four closed bins are photographed front three-quarter angle, similar size, with black wheels, proportionate with clear silhouette and moderate saturated color for small mobile UI. The standing bag is shorter. Neutral soft studio lighting, realistic plastic finish. No floor shadows beyond the object's small footprint, no gradients or background, no captions or letters, no branding, no graphic frames. Keep each complete object inside its respective 20 percent wide panel with padding.
