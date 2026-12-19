@@ -174,7 +174,7 @@ private struct PreviewPanel: View {
             switch surface {
             case .lockScreen:
                 ActivityCard(view: view)
-                    .padding(15)
+                    .padding(14)
                     .background(ActivityPalette.panel, in: RoundedRectangle(cornerRadius: 22))
             case .expanded:
                 ActivityCard(view: view, expanded: true)

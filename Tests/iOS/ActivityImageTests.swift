@@ -66,10 +66,43 @@ struct ActivityImageTests {
                 .environment(\.colorScheme, dark ? .dark : .light))
             renderer.scale = 3
             let image = try #require(renderer.uiImage)
-            #expect(image.size.height < 270)
+            #expect(image.size.height <= 160)
             let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent(dark ? "waste-images-dark.png" : "waste-images-light.png")
             try #require(image.pngData()).write(to: destination)
+        }
+    }
+
+    @Test func wasteContentFitsBeforeTheOuterFrameIsApplied() throws {
+        // Check the content's natural height, so a 160pt outer frame cannot hide clipping.
+        var view = DemoSample.waste.view()
+        view.blocks.insert(.text(.init(text: "Put out tonight · Ready by 06:00", style: "caption")), at: 2)
+        if case .tiles(let tiles) = view.blocks[1] {
+            var items = tiles.items
+            items[2] = .init(symbol: "shippingbox.fill", title: "Mixed packaging", subtitle: "Yellow-lid bin",
+                             color: "yellow", image: "/local/waste/packaging.png")
+            view.blocks[1] = .tiles(.init(items: items))
+        }
+        for width in [320.0, 358.0, 371.0, 408.0] {
+            for expanded in [false, true] {
+                for (stale, feedback) in [(false, nil as String?), (true, nil), (false, "Could not reach Home Assistant"),
+                                          (true, "Could not reach Home Assistant")] {
+                    let card = ActivityCard(view: view, stale: stale, feedback: feedback, expanded: expanded)
+                    let heights = try [0, 1, 2].map { density in
+                        let renderer = ImageRenderer(content: card.content(density: density)
+                            .padding(.horizontal, expanded ? 19 : 14)
+                            .padding(.top, expanded ? 21 : 14).padding(.bottom, 14).frame(width: width))
+                        return try #require(renderer.uiImage).size.height
+                    }
+                    #expect(heights.min()! <= 160, "\(width) pt, expanded \(expanded), stale \(stale): \(heights)")
+                }
+                let large = ActivityCard(view: view, expanded: expanded)
+                let largeRenderer = ImageRenderer(content: large.content(density: 2)
+                    .padding(.horizontal, expanded ? 19 : 14).padding(.top, expanded ? 21 : 14).padding(.bottom, 14)
+                    .frame(width: width).environment(\.dynamicTypeSize, .xxxLarge))
+                let largeHeight = try #require(largeRenderer.uiImage).size.height
+                #expect(largeHeight <= 160, "Large text at \(width) pt, expanded \(expanded): \(largeHeight)")
+            }
         }
     }
 }
