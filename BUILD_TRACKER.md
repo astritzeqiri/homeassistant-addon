@@ -1,12 +1,12 @@
 # Home Assistant Live Activities build tracker
 
-## Live Activity 160 pt fit — TestFlight build 8 uploaded
+## Live Activity 160 pt fit — TestFlight build 8 testing
 
 iOS may cut off a Live Activity taller than 160 pt. Cards with tiles now try up to three layouts with `ViewThatFits`, from roomiest to most compact. The compact layouts use smaller headers, tile images and spacing, and merge the stale and feedback lines. Only the most compact layout limits text growth, to `xxLarge`. Tiles and headers keep their full VoiceOver labels. No integration change, so integration 0.8.0 remains the latest release.
 
 - [x] Xcode 27.2, iPhone 17 Pro Simulator (iOS 26.5): all 28 Swift tests passed. One new test checks the card's natural height before the outer frame. It covers widths 320–408 pt, Lock Screen and expanded, stale and feedback states, and xxxLarge text. Before the text limit, the expanded card at xxxLarge was 164 pt, so it failed; with the limit it fits.
 - [x] Build 8 in commit `f0a74f2` (pushed to `main`). Signed Release archive at `build/HomeAssistantAddon-8.xcarchive`; `xcodebuild -exportArchive` with a scratch `destination: upload` copy reported **Upload succeeded** and **EXPORT SUCCEEDED**.
-- [ ] Confirm build 8 finishes processing and shows as Testing in App Store Connect.
+- [x] App Store Connect confirms TestFlight 1.0 (8) is Testing in the existing internal Testers group, expiring in 90 days.
 - [ ] Verify Lock Screen and Dynamic Island fit with the real waste activity on a signed device.
 
 ## Tile image implementation — integration released, TestFlight testing
