@@ -38,7 +38,7 @@ DEFINITION_FIELDS = {
     "calendars", "calendar_days", "max_hours", "min_update_seconds", "dismissal",
 }
 ACTION_FIELDS = {"action", "data", "set", "end"}
-CALENDAR_FIELDS = {"entity_id", "label", "detail", "symbol", "color"}
+CALENDAR_FIELDS = {"entity_id", "label", "detail", "symbol", "image", "color"}
 # Fields of an item or block that the server reads and the phone never sees.
 SERVER_FIELDS = {"visible"}
 MAX_DEFINITIONS = 32
@@ -108,6 +108,8 @@ def _check_block(raw: Any, where: str, *, nested: bool = False) -> None:
                                     f"{at} may set {', '.join(sorted(view.ITEM_FIELDS[kind] | SERVER_FIELDS))}")
             if kind == "buttons" and not (isinstance(item.get("id"), str) and view.ID_PATTERN.match(item["id"])):
                 raise ContractError("invalid_field", f"{at}.id must be a lowercase identifier")
+            if kind == "tiles" and _literal(item.get("image")) and not view.is_image_source(item["image"]):
+                raise ContractError("invalid_field", f"{at}.image must be an HA /local/ image path or HTTPS URL")
 
 
 def _check_glance(raw: Any, where: str) -> None:
@@ -208,6 +210,8 @@ def validate_definition(raw: Any) -> dict[str, Any]:
             raise ContractError("invalid_field", f"{at}.symbol must be an SF Symbol name")
         if item.get("color") is not None and not view.is_color(item["color"]):
             raise ContractError("invalid_field", f"{at}.color must be a named colour or #RRGGBB")
+        if item.get("image") is not None and not view.is_image_source(item["image"]):
+            raise ContractError("invalid_field", f"{at}.image must be an HA /local/ image path or HTTPS URL")
         for name in ("label", "detail"):
             if item.get(name) is not None and not (isinstance(item[name], str) and 0 < len(item[name]) <= 40):
                 raise ContractError("invalid_field", f"{at}.{name} must be 1-40 characters")
@@ -264,6 +268,25 @@ def _event_day(value: Any, zone: ZoneInfo) -> tuple[date, datetime | None] | Non
     return local.date(), local
 
 
+def image_sources(*values: Any) -> list[str]:
+    """Only image references, for a phone to prefetch before a remote start."""
+    found: set[str] = set()
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            if view.is_image_source(value.get("image")):
+                found.add(value["image"])
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    for value in values:
+        visit(value)
+    return sorted(found)[:64]
+
+
 def events_from_calendars(response: Any, calendars: list[dict[str, Any]], now: datetime,
                           zone: ZoneInfo) -> list[dict[str, Any]]:
     """Normalize ``calendar.get_events`` response data into the ``events`` template variable.
@@ -295,6 +318,8 @@ def events_from_calendars(response: Any, calendars: list[dict[str, Any]], now: d
                 tile["subtitle"] = detail
             if color:
                 tile["color"] = color
+            if calendar.get("image"):
+                tile["image"] = calendar["image"]
             event = {
                 "calendar": entity_id, "summary": summary, "label": label, "detail": detail, "symbol": symbol,
                 "color": color, "date": day.isoformat(), "days": (day - today).days, "all_day": at is None,
@@ -462,6 +487,11 @@ class _Builder:
                          "subtitle": self.text(item, "subtitle", at, "label")}
                 if entry["title"] is None:
                     continue
+                if item.get("image"):
+                    if view.is_image_source(item["image"]):
+                        entry["image"] = item["image"]
+                    else:
+                        self.warn(at, "invalid image path; using symbol fallback")
             else:
                 ident = item.get("id")
                 label = self.text(item, "label", at)
@@ -649,6 +679,21 @@ async def end_run(engine: Engine, definition_id: str, runs: dict[str, Any], now:
     run = runs.pop(definition_id, None)
     if run is not None:
         await end_phones(engine, run["key"], now, dismissal=dismissal, content=content)
+
+
+async def restore(engine: Engine, definition: dict[str, Any], runs: dict[str, Any], *,
+                  user_id: str, device_id: str, lifecycle_id: str, active: bool | None,
+                  content: dict[str, Any] | None) -> dict[str, Any]:
+    """Restore only a dismissed recipient of the current, still eligible run."""
+    engine.device_status(user_id, device_id)  # Check ownership even for a closed run.
+    run = runs.get(definition["id"])
+    if (run is None or run.get("ended") or not definition["enabled"] or active is not True
+            or content is None or device_id not in targets(definition, engine.data["devices"])):
+        return {"status": "closed"}
+    record = engine.record(device_id, run["key"])
+    if record is None or record["lifecycle_id"] != lifecycle_id.upper():
+        return {"status": "closed"}
+    return await engine.restore(user_id, device_id, lifecycle_id, content)
 
 
 async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, Any], *, active: bool | None,

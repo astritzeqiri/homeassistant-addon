@@ -143,8 +143,18 @@ struct RemoteActivityContractTests {
         #expect(summary.pushToStartRegistered)
         #expect(summary.notifications == "ready")
         #expect(summary.custom.map(\.name) == ["Washer"])
+        #expect(summary.custom.first?.lifecycleID == nil, "older integrations do not offer restore")
         #expect(summary.latest?.observed == false)
         #expect(LiveActivityWire.deliveryTitle("accepted_by_provider").contains("Not proof of display"))
+    }
+
+    @Test func activitySummaryReadsRestoreLifecycle() throws {
+        let json = try JSONDecoder().decode(HAJSON.self, from: Data("""
+            {"environment":"development","custom":[{"id":"washer","name":"Washer","state":"active",
+             "lifecycle_id":"0F6C2B9A-8E4D-4F30-92AB-45CD6F1C2B9A"}]}
+            """.utf8))
+        let summary = try #require(RemoteDeviceSummary(json))
+        #expect(summary.custom.first?.lifecycleID == "0F6C2B9A-8E4D-4F30-92AB-45CD6F1C2B9A")
     }
 
     @Test func savedProfilesWithoutBindingStillDecode() throws {

@@ -36,6 +36,13 @@ struct RemoteActivitiesSection: View {
                         if activity.state == "active", let delivery = activity.delivery {
                             Text(LiveActivityWire.deliveryTitle(delivery)).font(.caption).foregroundStyle(.secondary)
                         }
+                        if activity.state == "active", activity.lifecycleID != nil {
+                            Button("Show again", systemImage: "arrow.counterclockwise") {
+                                run { detail = try await remote.restore(activity, on: profile) }
+                            }
+                            .disabled(busy || !remote.activitiesEnabled)
+                            .accessibilityLabel("Show \(activity.name) again")
+                        }
                     }
                 }
                 if let latest = summary.latest {
@@ -48,6 +55,7 @@ struct RemoteActivitiesSection: View {
                         }
                     }
                 }
+                Button("Refresh activities") { run { try await remote.refresh(profile.id) } }.disabled(busy)
                 Button("Remove this iPhone", role: .destructive) { confirmRemove = true }.disabled(busy)
             } else if profile.liveActivityDeviceID != nil {
                 Button("Refresh registration") { run { try await remote.register(profile) } }.disabled(busy)
@@ -60,7 +68,7 @@ struct RemoteActivitiesSection: View {
         } header: {
             Text("Remote Live Activities")
         } footer: {
-            Text("Activities are designed in Home Assistant under Live Activities in the sidebar. This iPhone draws whatever they send, so new ones need no app update. Ordinary notifications use the same registration. APNs acceptance is shown separately from what this iPhone reports.")
+            Text("Use Show again after swiping away a Live Activity. Home Assistant must be reachable and the activity must still be running. Activities are designed in Home Assistant under Live Activities in the sidebar. Ordinary notifications use the same registration. APNs acceptance is shown separately from what this iPhone reports.")
         }
         .task(id: profile.liveActivityDeviceID) {
             if profile.liveActivityDeviceID != nil { try? await remote.refresh(profile.id) }

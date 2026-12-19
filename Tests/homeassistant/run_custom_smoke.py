@@ -164,6 +164,7 @@ async def test_core(config_path: Path):
 
             status = (await phone("device/status", device_id=new["device_id"]))["result"]
             assert status["custom"] == [{"id": "washer", "name": "Washing machine", "enabled": True,
+                                         "images": [], "lifecycle_id": lifecycle,
                                          "state": "active", "delivery": "awaiting_update_token"}], status["custom"]
             assert (await phone("device/status", device_id=old["device_id"]))["result"]["custom"] == []
 
@@ -237,6 +238,8 @@ async def test_core(config_path: Path):
             built = await admin_socket("dashboard/preset", preset="entity_state",
                                        inputs={"entity": "sensor.dryer", "state": "running", "title": "Dryer"})
             definition = {**built["result"], "id": "dryer", "devices": [new["device_id"]], "min_update_seconds": 10}
+            definition["blocks"].append({"type": "tiles", "items": [
+                {"title": "Bio waste", "symbol": "leaf.fill", "image": "/local/waste/bio.png"}]})
             assert definition["enabled"] is False
             edit = {"activity_id": "dryer", "expected": None, "definition": definition}
             for command, args in (
@@ -251,6 +254,7 @@ async def test_core(config_path: Path):
             assert "sensor.dryer" in (await admin_socket("dashboard/entities"))["result"]
             preview = (await admin_socket("dashboard/preview", definition=definition))["result"]
             assert preview["active"] and preview["content"]["blocks"][0]["status"] == "Running", preview
+            assert preview["content"]["blocks"][-1]["items"][0]["image"] == "/local/waste/bio.png", preview
             assert len(events()) == before_dashboard, "preview never dispatches"
             invalid = await admin_socket("dashboard/edit", **{**edit, "definition": {**definition, "active": "{{ }}"}})
             assert invalid["error"]["code"] == "invalid_field"

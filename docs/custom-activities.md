@@ -2,9 +2,15 @@
 
 Every Live Activity is designed in Home Assistant. The iPhone app knows nothing about washers, bins or printers: it draws a list of blocks (a header, progress, a timer, rows, tiles, buttons and a few more) and sends button presses back. A new activity, or a change to one, needs no app release.
 
+Tiles can carry [image paths](activity-images.md), including the waste dashboard’s bin artwork. Layout-3 apps display cached images; earlier layout-2 apps retain the symbol and title fallback.
+
 Design activities in the **Live Activities** dashboard or in `configuration.yaml`. Both use the same format.
 
 ## Dashboard
+
+If you accidentally swipe away a Live Activity, open the iOS app, open its connected Home Assistant server, and select **Show again** next to the activity under **Remote Live Activities**. **Refresh activities** reloads the list. This needs the app and integration versions that support restoration, a reachable server, Live Activities permission, and a working push provider. Ordinary notification history is not restored.
+
+Restoration applies only to this phone. Home Assistant checks that the definition is enabled, still targets it, has a currently true condition and has not been ended by an activity button. It uses freshly rendered content, keeps the original expiry time and run variables, and creates a new lifecycle so late reports from the dismissed one cannot close its replacement. Automatic template updates continue to respect dismissal until you explicitly restore. The app checks whether the activity is already present before requesting a replacement; a start still in transit can remain uncertain, and device delivery needs signed-iPhone verification. [ActivityKit lifecycle](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)
 
 Sign in to Home Assistant as an administrator and open **Live Activities** in the sidebar. The integration adds this panel when it loads. [Home Assistant custom panels](https://contributors.home-assistant.io/frontend/custom-ui/panel/)
 

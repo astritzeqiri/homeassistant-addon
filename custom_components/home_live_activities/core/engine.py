@@ -63,7 +63,7 @@ def capabilities(activity_types: Any = None, custom_layout: Any = None) -> dict[
 def supports(device: dict[str, Any], activity_type: str = "custom") -> bool:
     """Whether the app on this phone can draw the blocks this integration sends."""
     caps = device.get("capabilities", LEGACY_CAPABILITIES)
-    return activity_type in caps["activity_types"] and caps["custom_layout"] >= view.LAYOUT_VERSION
+    return activity_type in caps["activity_types"] and caps["custom_layout"] >= view.MIN_LAYOUT_VERSION
 
 
 @dataclass(frozen=True)
@@ -304,6 +304,35 @@ class Engine:
         return {"sent": sum(item["status"] == "accepted_by_provider" for item in results), "devices": results}
 
     # Dispatch ---------------------------------------------------------------
+
+    async def restore(self, user_id: str, device_id: str, lifecycle_id: str,
+                      content: dict[str, Any]) -> dict[str, Any]:
+        """Explicitly replace a dismissed lifecycle, once, without extending its deadline.
+
+        The runner must first check the definition, current condition and run.
+        Comparing the old lifecycle makes a double tap or uncertain retry harmless.
+        """
+        async with self._lock:
+            device = self._device(user_id, device_id)
+            record = next((item for item in self._records(device_id)
+                           if item["lifecycle_id"] == lifecycle_id.upper()), None)
+            if record is None:
+                return {"status": "closed"}
+            if record["status"] != "dismissed_on_device":
+                return {"status": "not_dismissed"}
+            if contract.parse_utc(record["deadline"], "deadline") <= self._clock():
+                return {"status": "closed"}
+            state = contract.content_state(content)
+            new_id = self._new_id()
+            attrs = contract.attributes(new_id, content["template"], self.installation_id)
+            contract.check_activity_size(attrs, state)
+            record.update(lifecycle_id=new_id, attributes=attrs, content=content, content_state=state,
+                          phase="starting", ended_at=None, observed_at=None, device_state=None,
+                          activitykit_id=None, update_token=None, update_token_generation=0,
+                          pending=None, outbox=None, request_ids=[])
+            self._note(record, "scheduled")
+            await self._attempt_start(record, device)
+            return self._result(record, "scheduled")
 
     async def start(self, request: DispatchRequest) -> dict[str, Any]:
         async with self._lock:

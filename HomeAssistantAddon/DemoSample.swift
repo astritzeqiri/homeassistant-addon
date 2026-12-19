@@ -55,14 +55,15 @@ enum DemoSample: String, CaseIterable, Identifiable {
                 .header(.init(symbol: "trash.fill", title: "Bins out tonight", subtitle: "Collected tomorrow morning",
                               status: step.done ? "Out" : nil)),
                 .tiles(.init(items: [
-                    .init(symbol: "leaf.fill", title: "Bio waste", subtitle: "Brown bin", color: "brown"),
-                    .init(symbol: "shippingbox.fill", title: "Packaging", subtitle: "Yellow bag", color: "yellow"),
-                    .init(symbol: "newspaper.fill", title: "Paper", subtitle: "Blue bin", color: "blue")
+                    .init(symbol: "leaf.fill", title: "Bio waste", subtitle: "Brown bin", color: "brown", image: "/local/waste/bio.png"),
+                    .init(symbol: "trash.fill", title: "Other waste", subtitle: "Black bin", color: "black", image: "/local/waste/other-waste.png"),
+                    .init(symbol: "shippingbox.fill", title: "Packaging", subtitle: "Yellow lid", color: "yellow", image: "/local/waste/packaging.png"),
+                    .init(symbol: "newspaper.fill", title: "Paper", subtitle: "Green bin", color: "green", image: "/local/waste/paper.png")
                 ])),
                 step.done
                     ? .text(.init(text: "Thanks, the bins are out.", style: "caption"))
                     : .buttons(.init(items: [.init(id: "out", label: "Bins are out", symbol: "checkmark", style: "prominent")]))
-            ], compact: .init(trailing: .init(text: "3 bins")))
+            ], compact: .init(trailing: .init(text: "4 bins")))
         case .printer:
             ActivityView(template: "printer", accent: "orange", url: nil, blocks: [
                 .header(.init(symbol: "printer.fill", title: "3D printer", subtitle: "Cable organizer",

@@ -52,6 +52,9 @@ final class HAHub {
     }
 
     func forget(_ id: UUID, endpoint: UUID? = nil) async throws {
+        if endpoint == nil, let installation = profiles.first(where: { $0.id == id })?.liveActivityInstallationID {
+            ActivityImages.remove(installation: installation)
+        }
         if endpoint == nil, let profile = profiles.first(where: { $0.id == id }), let device = profile.liveActivityDeviceID {
             // Best effort: HA ends what it can and purges this phone's tokens. An offline
             // logout leaves the binding for removal from HA administration.

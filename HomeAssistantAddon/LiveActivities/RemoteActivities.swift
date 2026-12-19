@@ -93,6 +93,7 @@ struct RemoteDeviceSummary: Equatable, Sendable {
         let name: String
         let state: String
         let delivery: String?
+        let lifecycleID: String?
     }
 
     init?(_ json: HAJSON) {
@@ -106,7 +107,7 @@ struct RemoteDeviceSummary: Equatable, Sendable {
             guard let id = item["id"]?.string, let name = item["name"]?.string else { return nil }
             let enabled = item["enabled"]?.bool ?? true
             return Custom(id: id, name: name, state: enabled ? (item["state"]?.string ?? "idle") : "disabled",
-                          delivery: item["delivery"]?.string)
+                          delivery: item["delivery"]?.string, lifecycleID: item["lifecycle_id"]?.string)
         } ?? []
         latest = json["activities"]?.array?.first.flatMap { item in
             guard let key = item["activity_key"]?.string, let phase = item["phase"]?.string,
@@ -217,6 +218,7 @@ final class RemoteActivities {
             let status = try await hub.command(profile, "home_live_activities/device/status", ["device_id": .string(device)])
             summaries[profileID] = RemoteDeviceSummary(status)
             failures[profileID] = nil
+            await ActivityImageSync.sync(status, profile: profile, hub: hub)
         } catch HAError.notFound {
             // HA removed this registration, for example from its administration.
             try await hub.setLiveActivityDevice(profileID, nil)
@@ -232,6 +234,33 @@ final class RemoteActivities {
         _ = try await hub.command(profile, "home_live_activities/device/remove", ["device_id": .string(device)])
         try await hub.setLiveActivityDevice(profile.id, nil)
         summaries[profile.id] = nil
+    }
+
+    func restore(_ activity: RemoteDeviceSummary.Custom, on profile: HAProfile) async throws -> String {
+        guard let device = profile.liveActivityDeviceID, let lifecycle = activity.lifecycleID else {
+            return "Refresh the activity list and try again."
+        }
+        busy.insert(profile.id)
+        defer { busy.remove(profile.id) }
+        let visible = Activity<HomeActivity>.activities.contains {
+            $0.attributes.installationID == profile.liveActivityInstallationID &&
+            $0.attributes.lifecycleID.uuidString.caseInsensitiveCompare(lifecycle) == .orderedSame &&
+            ($0.activityState == .active || $0.activityState == .stale)
+        }
+        if visible { return "This activity is already showing on this iPhone." }
+        // A dismissed activity may have disappeared from Activity.activities before
+        // a relaunch. Only this explicit tap reports that absence as dismissal.
+        _ = try await hub.command(profile, "home_live_activities/activity/associate", [
+            "device_id": .string(device), "lifecycle_id": .string(lifecycle), "state": .string("dismissed")
+        ])
+        let result = try await hub.command(profile, "home_live_activities/activity/restore", [
+            "device_id": .string(device), "lifecycle_id": .string(lifecycle)
+        ])
+        try await refresh(profile.id)
+        if result["status"]?.string == "scheduled" {
+            return "Requested from Home Assistant. Delivery may take a moment; check its status below."
+        }
+        return "This activity can no longer be restored. It may have finished or changed. Refresh and try again."
     }
 
     func profile(forInstallation installationID: String) -> HAProfile? {

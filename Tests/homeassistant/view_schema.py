@@ -42,7 +42,9 @@ def defs(time):
     fraction = {"type": "number", "minimum": 0, "maximum": 1}
     items = {
         "rows": obj({"symbol": symbol, "label": text("label"), "value": text("value"), "color": color}, ("label", "value")),
-        "tiles": obj({"symbol": symbol, "title": text("label"), "subtitle": text("label"), "color": color}, ("title",)),
+        "tiles": obj({"symbol": symbol, "image": {"type": "string", "minLength": 1, "maxLength": 512,
+                    "description": "HA /local/ PNG, JPEG or WebP path, or same-installation HTTPS URL. Cached by the app; never downloaded by the Live Activity."},
+                    "title": text("label"), "subtitle": text("label"), "color": color}, ("title",)),
         "buttons": obj({"id": {"$ref": "#/$defs/id"}, "label": text("label"), "symbol": symbol, "color": color,
                         "style": {"enum": list(view.BUTTON_STYLES)}}, ("id", "label")),
     }

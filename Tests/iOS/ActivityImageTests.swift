@@ -1,0 +1,75 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import HomeAssistantAddon
+
+@MainActor
+struct ActivityImageTests {
+    @Test func dashboardArtworkIsBundledAtPresentationSize() throws {
+        #expect(ActivityImages.builtins.count == 4)
+        for path in ActivityImages.builtins.keys {
+            let image = try #require(ActivityImages.image(path, installation: nil))
+            #expect(image.size.height <= 44 && image.size.width <= 44)
+            #expect(image.cgImage?.alphaInfo != CGImageAlphaInfo.none)
+        }
+        #expect(ActivityImages.image("/local/missing.png", installation: nil) == nil)
+        #expect(ActivityImages.image("javascript:bad", installation: nil) == nil)
+    }
+
+    @Test func absoluteImageURLsOnlyUseTheVerifiedOrigin() throws {
+        let origin = try HAOrigin("https://ha.example")
+        #expect(ActivityImageSync.requestPath("https://ha.example/local/waste/bio.png", origin: origin) == "/local/waste/bio.png")
+        #expect(ActivityImageSync.requestPath("/local/waste/bio.png", origin: origin) == "/local/waste/bio.png")
+        for source in ["https://elsewhere.example/local/a.png", "http://ha.example/local/a.png",
+                       "https://ha.example:8443/local/a.png", "//ha.example/local/a.png",
+                       "https://user:secret@ha.example/local/a.png", "/local/a.png?token=secret",
+                       "/local/%2e%2e/a.png", "/local/../a.png", "/api/config", "/local/a.svg"] {
+            #expect(ActivityImageSync.requestPath(source, origin: origin) == nil)
+        }
+    }
+
+    @Test func imagesRoundTripAndUnknownImagesRetainTheirFallback() throws {
+        let data = Data(#"{"schemaVersion":2,"view":{"template":"bins","blocks":[{"type":"tiles","items":[{"title":"Bio waste","symbol":"leaf.fill","image":"/local/waste/bio.png"},{"title":"Custom","symbol":"trash.fill","image":"/local/custom.png"}]}]}}"#.utf8)
+        let state = try JSONDecoder().decode(HomeActivity.ContentState.self, from: data)
+        guard case .tiles(let tiles) = state.view.blocks[0] else { Issue.record("Expected tiles"); return }
+        #expect(tiles.items[0].image == "/local/waste/bio.png")
+        #expect(tiles.items[1].symbol == "trash.fill")
+        #expect(ActivityImages.image(tiles.items[1].image, installation: nil) == nil)
+        #expect(try JSONDecoder().decode(HomeActivity.ContentState.self, from: JSONEncoder().encode(state)) == state)
+    }
+
+    @Test func downloadedImagesAreSmallAndIsolatedByInstallation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 360)).pngData { context in
+            UIColor.brown.setFill(); context.fill(CGRect(x: 0, y: 0, width: 300, height: 360))
+        }
+        let source = "/local/household.png"
+        try ActivityImages.store(data, source: source, installation: "home-a", root: root)
+        let first = ActivityImages.file(source, installation: "home-a", root: root)
+        let second = ActivityImages.file(source, installation: "home-b", root: root)
+        #expect(first != second)
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        let image = try #require(UIImage(data: Data(contentsOf: first), scale: 3))
+        #expect(image.size.height <= 44 && image.size.width <= 44)
+        #expect(ActivityImages.thumbnail(Data("not an image".utf8)) == nil)
+        #expect(ActivityImages.thumbnail(Data(repeating: 0, count: 2_000_001)) == nil)
+        #expect(!first.path.contains("household"))
+    }
+
+    @Test func wasteArtworkRendersInBothAppearances() throws {
+        for dark in [false, true] {
+            let renderer = ImageRenderer(content: ActivityCard(view: DemoSample.waste.view())
+                .padding(14).frame(width: 358)
+                .background(dark ? Color(red: 0.08, green: 0.11, blue: 0.13) : Color(white: 0.96))
+                .environment(\.colorScheme, dark ? .dark : .light))
+            renderer.scale = 3
+            let image = try #require(renderer.uiImage)
+            #expect(image.size.height < 270)
+            let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(dark ? "waste-images-dark.png" : "waste-images-light.png")
+            try #require(image.pngData()).write(to: destination)
+        }
+    }
+}

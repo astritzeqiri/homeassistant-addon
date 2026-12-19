@@ -18,8 +18,15 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
+# Images are additive: layout-2 apps still draw the supplied symbol/title fallback.
+MIN_LAYOUT_VERSION = 2
+BIN_IMAGES = {
+    "bio": "/local/waste/bio.png", "residual": "/local/waste/other-waste.png",
+    "paper": "/local/waste/paper.png", "packaging": "/local/waste/packaging.png",
+}
 
 BLOCK_TYPES = ("header", "text", "progress", "timer", "rows", "tiles", "buttons", "columns", "divider")
 COLORS = ("blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "indigo", "gray", "brown",
@@ -46,7 +53,7 @@ FIELDS: dict[str, set[str]] = {
 }
 ITEM_FIELDS: dict[str, set[str]] = {
     "rows": {"symbol", "label", "value", "color"},
-    "tiles": {"symbol", "title", "subtitle", "color"},
+    "tiles": {"symbol", "image", "title", "subtitle", "color"},
     "buttons": {"id", "label", "symbol", "color", "style"},
 }
 # Blocks that can sit side by side in ``columns``.
@@ -78,6 +85,25 @@ def is_color(value: Any) -> bool:
 
 def is_symbol(value: Any) -> bool:
     return isinstance(value, str) and len(value) <= 48 and bool(SYMBOL_PATTERN.match(value))
+
+
+def is_image_source(value: Any) -> bool:
+    """An HA-local image path or HTTPS URL, without credentials or URL parameters.
+
+    The phone additionally checks that an absolute URL belongs to its verified HA
+    installation before downloading. The widget never accesses the network.
+    """
+    if not isinstance(value, str) or not 1 <= len(value) <= 512 or any(
+            char.isspace() or char in "\\\\%" or ord(char) < 32 for char in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        return (not parts.query and not parts.fragment and parts.username is None and parts.password is None
+                and ((not parts.scheme and not parts.netloc) or (parts.scheme == "https" and bool(parts.hostname)))
+                and parts.path.startswith("/local/") and ".." not in parts.path.split("/")
+                and parts.path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")))
+    except ValueError:
+        return False
 
 
 def is_url(value: Any) -> bool:
@@ -211,6 +237,10 @@ def parse_block(raw: Any, where: str, *, nested: bool = False) -> dict[str, Any]
             elif kind == "tiles":
                 entry = {"symbol": _symbol(item, at), "title": _text(item, "title", at, limit="label", required=True),
                          "subtitle": _text(item, "subtitle", at, limit="label"), "color": _color(item, "color", at)}
+                if item.get("image") is not None:
+                    if not is_image_source(item["image"]):
+                        raise _fail(f"{at}.image must be an HA /local/ image path or HTTPS URL")
+                    entry["image"] = item["image"]
             else:
                 ident = item.get("id")
                 if not isinstance(ident, str) or not ID_PATTERN.match(ident) or ident in ids:

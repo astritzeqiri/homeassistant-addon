@@ -14,6 +14,7 @@ import json
 import re
 from typing import Any
 
+from . import view
 from .contract import ContractError
 
 ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
@@ -87,7 +88,8 @@ def waste_collection(inputs: dict[str, Any]) -> dict[str, Any]:
         entity = _entity(inputs, f"{key}_calendar", domains=("calendar",))
         if entity:
             calendars.append({"entity_id": entity, "label": label, "detail": detail,
-                              "symbol": "trash.fill", "color": color})
+                              "symbol": "trash.fill", "color": color,
+                              **({"image": view.BIN_IMAGES[key]} if key in view.BIN_IMAGES else {})})
     if not calendars:
         raise ContractError("invalid_field", "choose at least one collection calendar")
     start, end = _time(inputs, "start", "15:00"), _time(inputs, "end", "23:00")

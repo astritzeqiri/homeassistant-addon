@@ -39,7 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register authenticated WebSocket commands and keep the YAML activities."""
     hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
-                    notification_token, associate_activity, device_status, remove_device, press_button):
+                    notification_token, associate_activity, device_status, remove_device, press_button, restore_activity):
         websocket_api.async_register_command(hass, command)
     await dashboard.async_setup(hass)
     return True
@@ -306,6 +306,26 @@ async def device_status(hass: HomeAssistant, connection: websocket_api.ActiveCon
         _error(connection, msg, err)
         return
     result["custom"] = runtime.custom.for_device(msg["device_id"])
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/activity/restore",
+    probatio.Required("device_id"): DEVICE,
+    probatio.Required("lifecycle_id"): probatio.All(str, probatio.Length(min=36, max=36)),
+})
+@websocket_api.async_response
+async def restore_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Restore only this owner's dismissed activity while its HA run is still eligible."""
+    if not (runtime := _runtime(hass, connection, msg)):
+        return
+    try:
+        task = runtime.entry.async_create_task(hass, runtime.custom.restore(
+            connection.user.id, msg["device_id"], msg["lifecycle_id"]), "home_live_activities restore")
+        result = await asyncio.shield(task)
+    except ContractError as err:
+        _error(connection, msg, err)
+        return
     connection.send_result(msg["id"], result)
 
 

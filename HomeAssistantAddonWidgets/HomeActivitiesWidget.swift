@@ -30,7 +30,8 @@ struct HomeActivitiesWidget: Widget {
 
     private func card(_ context: ActivityViewContext<HomeActivity>, expanded: Bool = false) -> some View {
         ActivityCard(view: context.state.view, stale: context.isStale, lifecycleID: context.attributes.lifecycleID,
-                     pressed: context.state.pressed, feedback: context.state.feedback, expanded: expanded)
+                     pressed: context.state.pressed, feedback: context.state.feedback, expanded: expanded,
+                     installationID: context.attributes.installationID)
     }
 
     /// The app opens the activity's own link against the Home Assistant that sent it.

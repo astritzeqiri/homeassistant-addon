@@ -34,8 +34,8 @@ struct HomeActivity: ActivityAttributes {
 /// Unknown fields are ignored and unknown blocks are skipped, so a newer
 /// integration cannot break an older app.
 struct ActivityView: Codable, Hashable, Sendable {
-    /// Reported to Home Assistant when the app registers. Raise it with each new block or field.
-    static let layoutVersion = 2
+    /// Layout 3 adds optional cached images. Layout 2 still renders the symbol fallback.
+    static let layoutVersion = 3
 
     let template: String
     var accent: String?
@@ -142,6 +142,8 @@ enum ActivityBlock: Codable, Hashable, Sendable {
         let title: String
         var subtitle: String?
         var color: String?
+        /// HA /local/ path or same-installation HTTPS URL. The app caches it ahead of display.
+        var image: String?
     }
 
     struct Button: Codable, Hashable, Sendable {

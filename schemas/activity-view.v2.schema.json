@@ -243,6 +243,12 @@
               "symbol": {
                 "$ref": "#/$defs/symbol"
               },
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "description": "HA /local/ PNG, JPEG or WebP path, or same-installation HTTPS URL. Cached by the app; never downloaded by the Live Activity."
+              },
               "title": {
                 "type": "string",
                 "minLength": 1,
@@ -745,6 +751,12 @@
             "properties": {
               "symbol": {
                 "$ref": "#/$defs/wire_symbol"
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "description": "HA /local/ PNG, JPEG or WebP path, or same-installation HTTPS URL. Cached by the app; never downloaded by the Live Activity."
               },
               "title": {
                 "type": "string",

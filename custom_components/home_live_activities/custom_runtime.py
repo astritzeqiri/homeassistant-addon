@@ -236,6 +236,16 @@ class Runner:
 
     # Buttons -----------------------------------------------------------------
 
+    async def restore(self, user_id: str, device_id: str, lifecycle_id: str) -> dict[str, Any]:
+        async with self._lock:
+            if self._stopped:
+                return {"status": "closed"}
+            active, rendered = self.render()
+            return await custom.restore(self.owner.engine, self.definition,
+                                        self.owner.engine.data["custom"]["runs"], user_id=user_id,
+                                        device_id=device_id, lifecycle_id=lifecycle_id,
+                                        active=active, content=rendered.content)
+
     async def press(self, key: str, button_id: str, request_id: str, user_id: str,
                     refusal: str | None = None) -> dict[str, Any]:
         """Run a button's action once per request ID. A retry gets the first attempt's result,
@@ -455,6 +465,17 @@ class CustomActivities:
             refusal = "unsupported"
         return await runner.press(record["activity_key"], button_id, request_id, user_id, refusal)
 
+    async def restore(self, user_id: str, device_id: str, lifecycle_id: str) -> dict[str, Any]:
+        record = self.engine.pressable(user_id, device_id, lifecycle_id)
+        if record is None or record["activity_type"] != "custom":
+            return {"status": "closed"}
+        runner = self._runners.get(record["activity_key"].split(":")[1])
+        if runner is None:
+            return {"status": "closed"}
+        result = await runner.restore(user_id, device_id, lifecycle_id)
+        runner.schedule()
+        return result
+
     async def _apply_definitions(self, *, prune: bool, removed: str | None = None) -> None:
         definitions = {**self._yaml, **self.managed}
         changed = [ident for ident, runner in self._runners.items() if definitions.get(ident) != runner.definition]
@@ -530,7 +551,11 @@ class CustomActivities:
             if device_id not in custom.targets(definition, devices):
                 continue
             status = self._status(ident)
+            run = self.engine.data["custom"]["runs"].get(ident)
+            record = self.engine.record(device_id, run["key"]) if run else None
             result.append({"id": ident, "name": definition["name"], "enabled": definition["enabled"],
+                           "images": custom.image_sources(definition, record.get("content") if record else None),
+                           "lifecycle_id": record["lifecycle_id"] if record else None,
                            "state": status.get("state"),
                            "delivery": (status.get("devices") or {}).get(device_id)})
         return result

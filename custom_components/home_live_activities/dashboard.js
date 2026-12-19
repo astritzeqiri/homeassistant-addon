@@ -27,7 +27,7 @@ const blockHelp = {
 };
 const itemFields = {
   rows: [["symbol", "SF Symbol"], ["label", "Label"], ["value", "Value"], ["color", "Colour"]],
-  tiles: [["symbol", "SF Symbol"], ["title", "Title"], ["subtitle", "Subtitle"], ["color", "Colour"]],
+  tiles: [["symbol", "SF Symbol"], ["title", "Title"], ["subtitle", "Subtitle"], ["image", "Image path"], ["color", "Colour"]],
   buttons: [["id", "Button ID"], ["label", "Label"], ["symbol", "SF Symbol"], ["color", "Colour"]],
 };
 const glanceKinds = [["", "Nothing"], ["symbol", "SF Symbol"], ["text", "Short text"], ["progress", "Progress (%)"], ["timer", "Timer"]];
@@ -170,6 +170,9 @@ class HomeLiveActivities extends HTMLElement {
     this.shadowRoot.addEventListener("click", (event) => this.onClick(event));
     this.shadowRoot.addEventListener("change", (event) => this.onChange(event));
     this.shadowRoot.addEventListener("input", (event) => this.onInput(event));
+    this.shadowRoot.addEventListener("error", (event) => {
+      if (event.target.matches?.("img.pv-image")) event.target.hidden = true;
+    }, true);
     this.shadowRoot.addEventListener("submit", (event) => {
       event.preventDefault();
       if (event.target.id === "preset-form") this.buildPreset();
@@ -488,6 +491,7 @@ class HomeLiveActivities extends HTMLElement {
             <label>Label<input data-path="calendars.${index}.label" value="${esc(calendar.label)}" maxlength="40" placeholder="Event title"></label>
             <label>Detail<input data-path="calendars.${index}.detail" value="${esc(calendar.detail)}" maxlength="40"></label>
             <label>SF Symbol<input data-path="calendars.${index}.symbol" value="${esc(calendar.symbol)}" placeholder="calendar" spellcheck="false"></label>
+            <label>Image path<input data-path="calendars.${index}.image" value="${esc(calendar.image)}" maxlength="512" placeholder="/local/waste/bio.png" spellcheck="false"></label>
             <label>Colour<input data-path="calendars.${index}.color" value="${esc(calendar.color)}" list="colors"></label>
             <button type="button" class="icon-button" data-action="remove" data-path="calendars.${index}" aria-label="Remove calendar">${icon("close")}</button>
           </div>`).join("")}</div>
@@ -736,7 +740,15 @@ class HomeLiveActivities extends HTMLElement {
       case "tiles":
         return `<div class="pv-tiles">${block.items.map((tile) => {
           const tone = this.tint(tile.color, accent);
-          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22"><span class="pv-dot" style="background:${tone}"></span>
+          let image = "";
+          if (typeof tile.image === "string") {
+            try {
+              const url = new URL(tile.image, window.location.origin);
+              if (url.origin === window.location.origin && url.pathname.startsWith("/local/")
+                  && !url.search && !url.hash && !url.username && !url.password) image = url.href;
+            } catch { /* The phone also keeps its symbol fallback for invalid image paths. */ }
+          }
+          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22">${image ? `<img class="pv-image" src="${esc(image)}" alt="" loading="lazy">` : ""}<span class="pv-dot" style="background:${tone}"></span>
             <strong>${esc(tile.title)}</strong>${tile.subtitle ? `<small>${esc(tile.subtitle)}</small>` : ""}</div>`;
         }).join("")}</div>`;
       case "buttons":
@@ -1316,6 +1328,8 @@ const styles = `
   .pv-tile strong { color: #f5f8ff; font-size: 11px; }
   .pv-tile small { color: #aab7cc; font-size: 10px; }
   .pv-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .pv-image { width: 100%; height: 44px; object-fit: contain; }
+  .pv-image:not([hidden]) + .pv-dot { display: none; }
   .pv-buttons { display: flex; gap: 6px; }
   .pv-button { flex: 1; text-align: center; padding: 7px 6px; border-radius: 16px; font-weight: 600; overflow-wrap: anywhere; }
   .pv-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }

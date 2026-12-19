@@ -217,6 +217,10 @@ sequenceDiagram
 
 The initial scope assumes a personal TestFlight pilot with one recipient and iOS 17.4 or newer. Confirm the test iPhone and OS, Apple Developer team access, test HA version and connectivity, and household acknowledgement semantics before the dependent live checks. Get explicit approval before deploying infrastructure, changing a live HA instance, sending a real push, or controlling equipment.
 
+## Image paths
+
+Optional tile images use a path in the existing version-2 content format. The app advertises layout capability 3; layout 2 remains the minimum because it can ignore the optional image and draw its symbol/title fallback. The host app prefetches same-installation `/local/` raster images through its verified HA sessions into an installation-scoped App Group cache. The rendering extension reads that cache without networking. Presentation-sized copies of the four bin images cover cold starts before the first sync. See [image paths and caching](activity-images.md). Production App Group provisioning and signed-device rendering remain to be verified before an eventual TestFlight upload.
+
 ## Managed provider setup
 
 The provider stays a separate process so the APNs key and its dependencies stay outside HA Core. On Home Assistant OS the integration manages it through the Supervisor client that the hassio integration provides, following the pattern Z-Wave JS uses:

@@ -349,6 +349,59 @@ class LifecycleTests(TestCase):
         self.assertEqual(len(self.apns.pushes), 2, "an ended run sends no second end")
         self.assertNotIn("washer", self.runs)
 
+    def test_explicit_restore_replaces_only_the_dismissed_phone_with_current_content(self):
+        device = run(phone(self.engine))
+        other = run(phone(self.engine))
+        key = self.reconcile(definition())["run"]
+        old = self.engine.record(device, key)["lifecycle_id"]
+        other_id = self.engine.record(other, key)["lifecycle_id"]
+        deadline = self.engine.record(device, key)["deadline"]
+        run(self.engine.associate(USER, device, old, activitykit_id="k", token=None, state="dismissed"))
+        result = run(self.engine.restore(USER, device, old, content(80)))
+        self.assertEqual(result["status"], "scheduled")
+        self.assertNotEqual(result["lifecycle_id"], old)
+        self.assertEqual(self.engine.record(device, key)["deadline"], deadline)
+        self.assertEqual(self.engine.record(other, key)["lifecycle_id"], other_id)
+        self.assertEqual(self.apns.pushes[-1]["content-state"]["view"]["blocks"][1]["value"], 0.8)
+        self.assertEqual(run(self.engine.restore(USER, device, old, content()))["status"], "closed")
+        self.assertEqual(len(self.apns.pushes), 3, "retrying the old lifecycle sends no duplicate")
+        self.reconcile(definition())
+        self.assertEqual(self.engine.record(device, key)["lifecycle_id"], result["lifecycle_id"])
+        self.assertEqual(run(self.engine.associate(USER, device, old, activitykit_id="k", token=None,
+                                                 state="dismissed"))["status"], "unknown")
+
+    def test_restore_refuses_other_owners_visible_activities_and_expired_runs(self):
+        device = run(phone(self.engine))
+        key = self.reconcile(definition())["run"]
+        old = self.engine.record(device, key)["lifecycle_id"]
+        with self.assertRaises(contract.ContractError):
+            run(self.engine.restore("someone-else", device, old, content()))
+        self.assertEqual(run(self.engine.restore(USER, device, old, content()))["status"], "not_dismissed")
+        run(self.engine.associate(USER, device, old, activitykit_id="k", token=None, state="dismissed"))
+        self.clock.advance(hours=9)
+        self.assertEqual(run(self.engine.restore(USER, device, old, content()))["status"], "closed")
+        self.assertEqual(len(self.apns.pushes), 1)
+
+    def test_restore_rechecks_definition_condition_target_and_button_end(self):
+        device = run(phone(self.engine))
+        defn = definition()
+        key = self.reconcile(defn)["run"]
+        old = self.engine.record(device, key)["lifecycle_id"]
+        run(self.engine.associate(USER, device, old, activitykit_id="k", token=None, state="dismissed"))
+        cases = [(definition(enabled=False), True, content()), (definition(devices=["f" * 32]), True, content()),
+                 (defn, False, content()), (defn, None, content()), (defn, True, None)]
+        for current, active, rendered in cases:
+            with self.subTest(current=current, active=active):
+                result = run(custom.restore(self.engine, current, self.runs, user_id=USER,
+                                            device_id=device, lifecycle_id=old, active=active, content=rendered))
+                self.assertEqual(result["status"], "closed")
+        self.runs["washer"]["ended"] = True
+        self.assertEqual(run(custom.restore(self.engine, defn, self.runs, user_id=USER, device_id=device,
+                                            lifecycle_id=old, active=True, content=content()))["status"], "closed")
+        self.runs["washer"]["ended"] = False
+        self.assertEqual(run(custom.restore(self.engine, defn, self.runs, user_id=USER, device_id=device,
+                                            lifecycle_id=old, active=True, content=content()))["status"], "scheduled")
+
     def test_unknown_state_keeps_the_run_and_starts_nothing(self):
         device = run(phone(self.engine))
         self.assertEqual(self.reconcile(definition(), active=None)["state"], "waiting_for_state")

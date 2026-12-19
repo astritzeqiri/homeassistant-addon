@@ -47,6 +47,18 @@ enum ActivityPalette {
         guard let name, UIImage(systemName: name) != nil else { return nil }
         return name
     }
+
+    static func foreground(on background: Color, scheme: ColorScheme) -> Color {
+        let color = UIColor(background).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return .white }
+        func linear(_ component: CGFloat) -> Double {
+            let value = Double(component)
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return luminance > 0.179 ? .black : .white
+    }
 }
 
 extension ActivityView {
@@ -147,6 +159,7 @@ struct ActivityCard: View {
     var pressed: String?
     var feedback: String?
     var expanded = false
+    var installationID: String?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -166,6 +179,7 @@ struct ActivityCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.activityImageInstallation, installationID)
     }
 }
 
@@ -360,19 +374,29 @@ private struct TilesView: View {
     let tiles: [ActivityBlock.Tile]
     let accent: Color
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.activityImageInstallation) private var installation
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
                 let tint = ActivityPalette.color(tile.color, scheme: scheme) ?? accent
                 VStack(alignment: .leading, spacing: 3) {
-                    Image(systemName: ActivityPalette.drawable(tile.symbol) ?? "circle.fill")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .accessibilityHidden(true)
-                    Text(tile.title).font(.caption.weight(.semibold)).lineLimit(2)
+                    if let image = ActivityImages.image(tile.image, installation: installation) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: ActivityPalette.drawable(tile.symbol) ?? "circle.fill")
+                            .font(.system(.subheadline, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .frame(height: tiles.contains(where: { $0.image != nil }) ? 44 : nil)
+                            .accessibilityHidden(true)
+                    }
+                    Text(tile.title).font(.caption.weight(.semibold)).lineLimit(2, reservesSpace: true)
                     if let subtitle = tile.subtitle {
                         Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    } else {
+                        Text(" ").font(.caption2).accessibilityHidden(true)
                     }
                 }
                 .padding(8)
@@ -413,12 +437,14 @@ private struct ButtonLabel: View {
     let button: ActivityBlock.Button
     let tint: Color
     let busy: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let prominent = button.style == "prominent"
+        let foreground = prominent ? ActivityPalette.foreground(on: tint, scheme: scheme) : tint
         HStack(spacing: 5) {
             if busy {
-                ProgressView().controlSize(.mini).tint(prominent ? .white : tint)
+                ProgressView().controlSize(.mini).tint(foreground)
             } else if let symbol = ActivityPalette.drawable(button.symbol) {
                 Image(systemName: symbol)
             }
@@ -427,7 +453,7 @@ private struct ButtonLabel: View {
         .font(.caption.weight(.semibold))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .foregroundStyle(prominent ? Color.white : tint)
+        .foregroundStyle(foreground)
         .background(prominent ? tint : tint.opacity(0.15), in: Capsule())
     }
 }
