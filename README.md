@@ -6,14 +6,17 @@ Show Home Assistant updates on your iPhone Lock Screen and Dynamic Island. The i
 
 Use an administrator account on Home Assistant Core **2026.10 or later**. The integration has been tested on **Core 2026.11.0**.
 
+### Copy the files and restart Home Assistant
+
 1. [Download the repository ZIP](https://github.com/astritzeqiri/homeassistant-addon/archive/refs/heads/main.zip) and extract it, or clone it with Git.
-2. Copy [`homeassistant/custom_components/home_live_activities/`](homeassistant/custom_components/home_live_activities) into your Home Assistant configuration directory under `custom_components/`. Create that folder if needed. The resulting path should be `custom_components/home_live_activities/manifest.json`, relative to the directory containing `configuration.yaml`.
+2. Copy the entire [`homeassistant/custom_components/home_live_activities/`](homeassistant/custom_components/home_live_activities) folder into `custom_components/` next to your Home Assistant `configuration.yaml`. Create `custom_components/` if needed. On Home Assistant OS, the final path is `/config/custom_components/home_live_activities/manifest.json`.
 3. Go to **Settings → System**, select the power icon, then choose **Restart Home Assistant**.
-4. Open **Settings → Devices & services → Add integration**, search for **Home Live Activities**, and add it.
 
-[![Add Home Live Activities to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=home_live_activities)
+### Add Home Live Activities
 
-If the integration is missing after restart, refresh your browser, check the manifest path above, and look for `home_live_activities` in **Settings → System → Logs**.
+After Home Assistant restarts, open **Settings → Devices & services → Add integration**, search for **Home Live Activities**, and add it.
+
+If you see **“This integration does not support configuration via the UI”** or the search returns no match, check that the full folder is at the path above and restart Home Assistant normally. If the error persists, open **Settings → System → Logs** and search for `home_live_activities` to see why it failed to load.
 
 Remote delivery stays off until you configure the push provider.
 

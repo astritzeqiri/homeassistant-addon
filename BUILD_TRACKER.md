@@ -84,6 +84,7 @@ Next: the signed sandbox run of Phase 3 on a physical iPhone, which needs a paid
 
 | Date | Scope | Result |
 | --- | --- | --- |
+| 2026-12-19 | Integration setup from the GitHub guide | The network-disabled Core 2026.11.0 smoke test copied the integration into a fresh configuration directory, opened the user config flow, and created an entry. Updated the guide to require copying and restarting before opening setup and to point readers to System Logs if setup is unavailable. |
 | 2026-12-19 | GitHub installation guide | Verified the manual copy path from a Git archive into a temporary HA configuration directory, the setup badge domain against the installed manifest, and the README’s relative links. |
 | 2026-12-19 | SwiftUI scaffold | Unsigned device and simulator builds passed on Xcode 27.2. Simulator service unavailable for a launch check. |
 | 2026-12-19 | Phase 0 | Checked official Apple and HA references and inspected local Xcode 27.2, iOS SDK 27.2, Swift 6.4.2, and XcodeGen 2.46.0. Published the ADR, compatibility matrix, and verification plan. Signed device, live HA, and APNs acceptance are pending. |
