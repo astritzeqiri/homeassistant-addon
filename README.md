@@ -6,17 +6,28 @@ Show Home Assistant updates on your iPhone Lock Screen and Dynamic Island. The i
 
 Use an administrator account on Home Assistant Core **2026.10 or later**. The integration has been tested on **Core 2026.11.0**.
 
-### Copy the files and restart Home Assistant
+### Home Assistant 2026.11 and later
 
-1. [Download the repository ZIP](https://github.com/astritzeqiri/homeassistant-addon/archive/refs/heads/main.zip) and extract it, or clone it with Git.
-2. Copy the entire [`homeassistant/custom_components/home_live_activities/`](homeassistant/custom_components/home_live_activities) folder into `custom_components/` next to your Home Assistant `configuration.yaml`. Create `custom_components/` if needed. On Home Assistant OS, the final path is `/config/custom_components/home_live_activities/manifest.json`.
-3. Go to **Settings → System**, select the power icon, then choose **Restart Home Assistant**.
+[![Open Home Live Activities in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=astritzeqiri&repository=homeassistant-addon&category=integration)
+
+1. Open the button above, or go to **Settings → Marketplace → Add from link** and enter `https://github.com/astritzeqiri/homeassistant-addon`.
+2. Connect GitHub if prompted. If you started from the button, open it again after connecting. Choose **Integration** if the Marketplace asks for a type.
+3. Open **Home Live Activities**, select **Install**, then confirm the version. Restart Home Assistant if prompted. [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+
+### Home Assistant 2026.10
+
+In [HACS](https://www.hacs.xyz/docs/use/), open **⋮ → Custom repositories**, add `https://github.com/astritzeqiri/homeassistant-addon` as an **Integration**, then download **Home Live Activities** and restart Home Assistant.
+
+<details>
+<summary>Install manually</summary>
+
+Download and extract the [repository ZIP](https://github.com/astritzeqiri/homeassistant-addon/archive/refs/heads/main.zip). Copy [`custom_components/home_live_activities/`](custom_components/home_live_activities/) into the `custom_components/` directory next to `configuration.yaml`, then restart Home Assistant.
+
+</details>
 
 ### Add Home Live Activities
 
-After Home Assistant restarts, open **Settings → Devices & services → Add integration**, search for **Home Live Activities**, and add it.
-
-If you see **“This integration does not support configuration via the UI”** or the search returns no match, check that the full folder is at the path above and restart Home Assistant normally. If the error persists, open **Settings → System → Logs** and search for `home_live_activities` to see why it failed to load.
+Complete the setup dialog when it opens, or go to **Settings → Devices & services → Add integration** and search for **Home Live Activities**. If setup is unavailable after installation and restart, look for `home_live_activities` in **Settings → System → Logs**.
 
 Remote delivery stays off until you configure the push provider.
 
@@ -36,4 +47,6 @@ To deliver activities to an iPhone, configure the provider with an APNs key and 
 
 ## Update or uninstall
 
-To update, replace the integration directory with the new copy and restart Home Assistant. To uninstall, remove any registered phones, delete the **Home Live Activities** entry from **Devices & services**, delete the integration directory, and restart Home Assistant. Remove the provider add-on separately if you installed it.
+Install updates through **Settings → Updates** for Marketplace installs, or through HACS for HACS installs. For a manual install, replace the integration directory and restart Home Assistant.
+
+To uninstall, remove any registered phones, delete the **Home Live Activities** entry from **Devices & services**, then uninstall the package from the Marketplace or HACS and restart if prompted. For a manual install, remove the integration directory and restart Home Assistant. Remove the provider add-on separately if you installed it.

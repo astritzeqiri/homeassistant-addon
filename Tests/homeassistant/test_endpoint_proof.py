@@ -5,7 +5,7 @@ from runpy import run_path
 from unittest import TestCase
 
 EndpointProofs = run_path(
-    str(Path(__file__).resolve().parents[2] / "homeassistant/custom_components/home_live_activities/proof.py")
+    str(Path(__file__).resolve().parents[2] / "custom_components/home_live_activities/proof.py")
 )["EndpointProofs"]
 
 

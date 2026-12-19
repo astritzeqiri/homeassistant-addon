@@ -1,7 +1,10 @@
 {
   "domain": "home_live_activities",
   "name": "Home Live Activities",
-  "codeowners": [],
+  "after_dependencies": [
+    "calendar"
+  ],
+  "codeowners": ["@astritzeqiri"],
   "config_flow": true,
   "dependencies": [
     "websocket_api",
@@ -10,8 +13,6 @@
   "documentation": "https://github.com/astritzeqiri/homeassistant-addon#install-the-home-assistant-integration",
   "integration_type": "service",
   "iot_class": "local_push",
-  "version": "0.3.0",
-  "after_dependencies": [
-    "calendar"
-  ]
+  "issue_tracker": "https://github.com/astritzeqiri/homeassistant-addon/issues",
+  "version": "0.3.0"
 }

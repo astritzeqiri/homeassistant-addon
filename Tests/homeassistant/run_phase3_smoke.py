@@ -218,7 +218,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.ERROR)
     with TemporaryDirectory() as working:
         path = Path(working)
-        copytree(REPO / "homeassistant/custom_components/home_live_activities", path / "custom_components" / DOMAIN,
+        copytree(REPO / "custom_components/home_live_activities", path / "custom_components" / DOMAIN,
                  ignore=lambda _, names: [name for name in names if name == "__pycache__"])
         sent = asyncio.run(test_core(path))
         print(f"Phase 3 HA Core path passed with fixture APNs requests: {', '.join(sent)}.")
