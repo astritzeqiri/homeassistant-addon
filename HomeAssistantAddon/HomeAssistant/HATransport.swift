@@ -90,7 +90,7 @@ struct HATransport: Sendable {
         task.resume()
         do {
             guard try await socket.receive()["type"]?.string == "auth_required" else { throw HAError.invalidResponse }
-            guard task.currentRequest?.url == destination else { throw HAError.redirect }
+            guard Self.isSameSocket(task.currentRequest?.url, destination) else { throw HAError.redirect }
             try await socket.send(["type": .string("auth"), "access_token": .string(token)])
             switch try await socket.receive()["type"]?.string {
             case "auth_ok": return socket
@@ -101,6 +101,14 @@ struct HATransport: Sendable {
             socket.close()
             throw error
         }
+    }
+
+    /// URLSession reports a WebSocket task's request with the `wss` scheme rewritten to `https`,
+    /// so compare everything else. Any other difference means the handshake left the origin.
+    static func isSameSocket(_ url: URL?, _ destination: URL) -> Bool {
+        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        if parts.scheme?.lowercased() == "https" { parts.scheme = "wss" }
+        return parts.url == destination
     }
 
     private static func formEncoded(_ fields: [String: String]) -> String {

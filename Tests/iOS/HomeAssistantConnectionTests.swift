@@ -38,6 +38,19 @@ struct HomeAssistantConnectionTests {
         }
     }
 
+    @Test func socketHandshakeAcceptsTheSchemeURLSessionReports() throws {
+        let destination = try HAOrigin("https://home.example.org:8123").socketURL()
+        #expect(destination.absoluteString == "wss://home.example.org:8123/api/websocket")
+        // URLSessionWebSocketTask.currentRequest carries https, not wss, for the same address.
+        #expect(HATransport.isSameSocket(URL(string: "https://home.example.org:8123/api/websocket"), destination))
+        #expect(HATransport.isSameSocket(destination, destination))
+        for moved in ["https://other.example.org:8123/api/websocket", "https://home.example.org/api/websocket",
+                      "https://home.example.org:8123/auth/login", "http://home.example.org:8123/api/websocket"] {
+            #expect(!HATransport.isSameSocket(URL(string: moved), destination), "\(moved)")
+        }
+        #expect(!HATransport.isSameSocket(nil, destination))
+    }
+
     @Test func requiresS256AndSameOriginMetadata() async throws {
         let origin = try HAOrigin("https://home.example.org:8123")
         let good = HATransport { _ in Self.metadata(host: "home.example.org:8123", s256: true) }
