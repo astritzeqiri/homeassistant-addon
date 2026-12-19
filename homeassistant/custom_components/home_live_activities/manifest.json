@@ -7,6 +7,7 @@
     "websocket_api",
     "http"
   ],
+  "documentation": "https://github.com/astritzeqiri/homeassistant-addon#install-the-home-assistant-integration",
   "integration_type": "service",
   "iot_class": "local_push",
   "version": "0.3.0",
