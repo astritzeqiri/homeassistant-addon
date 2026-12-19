@@ -1,5 +1,14 @@
 # Home Assistant Live Activities build tracker
 
+## Live Activity 160 pt fit — TestFlight build 8 uploaded
+
+iOS may cut off a Live Activity taller than 160 pt. Cards with tiles now try up to three layouts with `ViewThatFits`, from roomiest to most compact. The compact layouts use smaller headers, tile images and spacing, and merge the stale and feedback lines. Only the most compact layout limits text growth, to `xxLarge`. Tiles and headers keep their full VoiceOver labels. No integration change, so integration 0.8.0 remains the latest release.
+
+- [x] Xcode 27.2, iPhone 17 Pro Simulator (iOS 26.5): all 28 Swift tests passed. One new test checks the card's natural height before the outer frame. It covers widths 320–408 pt, Lock Screen and expanded, stale and feedback states, and xxxLarge text. Before the text limit, the expanded card at xxxLarge was 164 pt, so it failed; with the limit it fits.
+- [x] Build 8 in commit `f0a74f2` (pushed to `main`). Signed Release archive at `build/HomeAssistantAddon-8.xcarchive`; `xcodebuild -exportArchive` with a scratch `destination: upload` copy reported **Upload succeeded** and **EXPORT SUCCEEDED**.
+- [ ] Confirm build 8 finishes processing and shows as Testing in App Store Connect.
+- [ ] Verify Lock Screen and Dynamic Island fit with the real waste activity on a signed device.
+
 ## Tile image implementation — integration released, TestFlight testing
 
 Optional tile `image` paths are implemented locally. The app can cache `/local/` raster images through its existing verified Home Assistant connection, including absolute HTTPS URLs on that same installation. The extension reads an installation-scoped App Group cache and never downloads. Exact copies of the four current garbage dashboard PNGs (bio, other waste, paper and packaging), downloaded through the configured connection, are bundled at presentation size as cold-start fallbacks. The waste preset and calendar tiles carry the paths; existing household definitions have not been rewritten. The demo shows all four images in equal-height tiles with aligned artwork, two-line title space and subtitle space. Prominent button foregrounds adapt to background luminance for contrast. Layout capability 3 is advertised, while layout-2 apps stay eligible and draw symbols/titles. The dispatch/content schema remains version 2. See [image paths and caching](docs/activity-images.md).
