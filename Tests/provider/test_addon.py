@@ -129,6 +129,16 @@ class ManifestTests(TestCase):
         self.assertIn("transport: fixture", text)
         self.assertIn("service_token: password", text)
 
+    def test_supervisor_cannot_swap_the_base_image(self):
+        # Supervisor replaces an unparseable build.yaml with its Alpine base, which has no Python
+        # or useradd. Keep the base in the Dockerfile, with no BUILD_FROM argument to override it.
+        for name in ("build.yaml", "build.yml", "build.json"):
+            self.assertFalse((ROOT / "provider" / name).exists(), name)
+        dockerfile = (ROOT / "provider/Dockerfile").read_text()
+        froms = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+        self.assertEqual(froms, ["FROM docker.io/library/python:3.13-slim"])
+        self.assertNotIn("BUILD_FROM", dockerfile)
+
     def test_repository_manifest_points_at_the_integration_repository(self):
         text = (ROOT / "repository.yaml").read_text()
         source = (ROOT / "custom_components/home_live_activities/core/provider_setup.py").read_text()
