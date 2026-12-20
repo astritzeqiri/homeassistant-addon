@@ -772,6 +772,52 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
     return status
 
 
+TEST_SECONDS = 120
+TEST_MARK = ":test-"
+# A test start that cannot be delivered is withdrawn instead of being left queued.
+TEST_BLOCKERS = ("provider_not_configured", "environment_mismatch", "live_activities_disabled",
+                 "not_supported_by_app")
+
+
+def test_key(definition: dict[str, Any], now: datetime) -> str:
+    return f"custom:{definition['id']}{TEST_MARK}{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+
+def is_test_key(key: str) -> bool:
+    return TEST_MARK in key
+
+
+async def start_test(engine: Engine, definition: dict[str, Any], content: dict[str, Any] | None,
+                     now: datetime, seconds: int = TEST_SECONDS) -> dict[str, Any]:
+    """Show the activity on its phones for a short while, whatever its condition says.
+
+    The test has its own key, so it never touches the activity's real run, and its
+    buttons answer ``closed``. The caller ends it after ``seconds``.
+    """
+    if content is None:
+        raise ContractError("invalid_field", "The activity could not be drawn. Check the preview warnings.")
+    phones = targets(definition, engine.data["devices"])
+    if not phones:
+        raise ContractError("not_allowed", "No registered phone can show this activity yet.")
+    key = test_key(definition, now)
+    deadline = contract.iso(now + timedelta(seconds=seconds))
+    results = []
+    for device_id in phones:
+        result = await engine.start(_request("start", device_id, key, now, content=content, deadline=deadline))
+        status = result.get("delivery", result["status"])
+        if status in TEST_BLOCKERS:
+            await engine.end(_request("end", device_id, key, now))
+        results.append({"device_id": device_id, "status": status})
+    return {"key": key, "seconds": seconds, "devices": results}
+
+
+async def end_tests(engine: Engine, now: datetime, key: str | None = None) -> None:
+    """End one test, or every test left open, for example by a restart during the test."""
+    for record in engine.open_records("custom"):
+        if is_test_key(record["activity_key"]) and key in (None, record["activity_key"]):
+            await engine.end(_request("end", record["device_id"], record["activity_key"], now))
+
+
 def remember_press(run: dict[str, Any], request_id: str, result: dict[str, Any]) -> None:
     run["presses"] = (run["presses"] + [{"request_id": request_id, "result": result}])[-PRESS_MEMORY:]
 

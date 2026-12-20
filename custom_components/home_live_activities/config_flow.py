@@ -15,17 +15,20 @@ import probatio
 
 from homeassistant import config_entries
 from homeassistant.core import callback
-from homeassistant.helpers.selector import (SelectSelector, SelectSelectorConfig, SelectSelectorMode, TextSelector,
-                                            TextSelectorConfig, TextSelectorType)
+from homeassistant.helpers.selector import (FileSelector, FileSelectorConfig, SelectSelector, SelectSelectorConfig,
+                                            SelectSelectorMode, TextSelector, TextSelectorConfig, TextSelectorType)
 
 from . import provider_manager
-from .core.provider_setup import ENVIRONMENTS, Connection, SetupError
+from .core.provider_setup import APP_BUNDLE_ID, ENVIRONMENTS, Connection, SetupError
 from .provider_manager import CONF_PROVIDER_ADDON
 from .runtime import CONF_PROVIDER_ENVIRONMENT, CONF_PROVIDER_TOKEN, CONF_PROVIDER_URL, provider_url_allowed
 
 DOMAIN = "home_live_activities"
 TITLE = "Home Live Activities"
 LOG = logging.getLogger(__name__)
+APPLE_KEYS_URL = "https://developer.apple.com/account/resources/authkeys/list"
+APPLE_MEMBERSHIP_URL = "https://developer.apple.com/account#MembershipDetailsCard"
+KEY_FILE = "apns_key_file"
 ENVIRONMENT_SELECTOR = SelectSelector(SelectSelectorConfig(options=list(ENVIRONMENTS), mode=SelectSelectorMode.LIST,
                                                            translation_key="environment"))
 
@@ -100,11 +103,13 @@ class HomeLiveActivitiesConfigFlow(ManagedProviderSteps, config_entries.ConfigFl
         """Offer the managed provider on Home Assistant OS; elsewhere confirm and configure it later."""
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
+        placeholders = {"bundle_id": APP_BUNDLE_ID}
         if provider_manager.supervisor_available(self.hass):
-            return self.async_show_menu(step_id="user", menu_options=["install_provider", "without_provider"])
+            return self.async_show_menu(step_id="user", menu_options=["install_provider", "without_provider"],
+                                        description_placeholders=placeholders)
         if user_input is not None:
             return self._finish({})
-        return self.async_show_form(step_id="confirm")
+        return self.async_show_form(step_id="confirm", description_placeholders=placeholders)
 
     async def async_step_confirm(self, user_input=None):
         return await self.async_step_without_provider(user_input)
@@ -113,7 +118,9 @@ class HomeLiveActivitiesConfigFlow(ManagedProviderSteps, config_entries.ConfigFl
         return self._finish({})
 
     def _finish(self, options: dict[str, Any]):
-        return self.async_create_entry(title=TITLE, data={}, options=options)
+        # The success dialog lists what is left before an activity reaches a phone.
+        next_steps = "managed" if options.get(CONF_PROVIDER_ADDON) else "unmanaged"
+        return self.async_create_entry(title=TITLE, data={}, options=options, description=next_steps)
 
     @staticmethod
     @callback
@@ -175,26 +182,49 @@ class ProviderOptionsFlow(ManagedProviderSteps, config_entries.OptionsFlow):
             key_id = user_input["apns_key_id"].strip().upper()
             from .core.provider_setup import APPLE_ID, looks_like_p8
 
+            key = (user_input.get("apns_private_key") or "").strip()
+            if user_input.get(KEY_FILE):
+                key = await self._read_key_file(user_input[KEY_FILE])
             if not APPLE_ID.match(team_id):
                 errors["apns_team_id"] = "invalid_team_id"
             elif not APPLE_ID.match(key_id):
                 errors["apns_key_id"] = "invalid_key_id"
-            elif not looks_like_p8(user_input["apns_private_key"]):
-                errors["apns_private_key"] = "invalid_key"
+            elif not key and not user_input.get(KEY_FILE):
+                errors["base"] = "missing_key"
+            elif not looks_like_p8(key):
+                errors[KEY_FILE if user_input.get(KEY_FILE) else "apns_private_key"] = "invalid_key"
             else:
-                key, environment = user_input["apns_private_key"], user_input[CONF_PROVIDER_ENVIRONMENT]
+                environment = user_input[CONF_PROVIDER_ENVIRONMENT]
                 self._apns = lambda setup: setup.provision_apns(
                     options[CONF_PROVIDER_ADDON], token=options[CONF_PROVIDER_TOKEN], team_id=team_id, key_id=key_id,
                     environment=environment, private_key=key)
                 return await self.async_step_provisioning()
-        return self.async_show_form(step_id="apns", errors=errors, data_schema=probatio.Schema({
-            probatio.Required("apns_team_id"): str,
-            probatio.Required("apns_key_id"): str,
-            probatio.Required(CONF_PROVIDER_ENVIRONMENT, default=options.get(CONF_PROVIDER_ENVIRONMENT, "development")):
-                ENVIRONMENT_SELECTOR,
-            probatio.Required("apns_private_key"): TextSelector(TextSelectorConfig(multiline=True,
-                                                                                   type=TextSelectorType.TEXT)),
-        }))
+        return self.async_show_form(
+            step_id="apns", errors=errors,
+            description_placeholders={"keys_url": APPLE_KEYS_URL, "membership_url": APPLE_MEMBERSHIP_URL,
+                                      "bundle_id": APP_BUNDLE_ID},
+            data_schema=probatio.Schema({
+                probatio.Required("apns_team_id"): str,
+                probatio.Required("apns_key_id"): str,
+                probatio.Required(CONF_PROVIDER_ENVIRONMENT,
+                                  default=options.get(CONF_PROVIDER_ENVIRONMENT, "development")): ENVIRONMENT_SELECTOR,
+                probatio.Optional(KEY_FILE): FileSelector(FileSelectorConfig(accept=".p8")),
+                probatio.Optional("apns_private_key"): TextSelector(TextSelectorConfig(multiline=True,
+                                                                                       type=TextSelectorType.TEXT)),
+            }))
+
+    async def _read_key_file(self, file_id: str) -> str:
+        """The uploaded .p8 file's text. Home Assistant deletes the upload afterwards."""
+        from homeassistant.components.file_upload import process_uploaded_file
+
+        def read() -> str:
+            with process_uploaded_file(self.hass, file_id) as path:
+                return path.read_text(encoding="utf-8", errors="replace")[:4097] if path.stat().st_size <= 4096 else ""
+
+        try:
+            return await self.hass.async_add_executor_job(read)
+        except (OSError, ValueError):
+            return ""
 
     async def async_step_provisioning(self, user_input=None):
         operation = getattr(self, "_apns", None)

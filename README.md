@@ -2,6 +2,12 @@
 
 Show Home Assistant updates on your iPhone Lock Screen and Dynamic Island. Home Assistant designs every activity from layout blocks, with buttons that run its actions, so new activities need no app update. The iPhone app draws them and includes an offline demo.
 
+## What you need
+
+- Home Assistant Core **2026.10 or later**, with an administrator account and an HTTPS address the iPhone can reach.
+- The **Home Live Activities iPhone app** on iOS 17.4 or later.
+- An **APNs key (.p8) from the Apple Developer team that signs that app** (bundle ID `com.astritzeqiri.homeassistantaddon`). Apple delivers pushes only with a key from that team. Without the key, the push provider runs in test mode: it records pushes and nothing reaches a phone, so you can design activities and preview them, but not see them on the iPhone.
+
 ## Install the Home Assistant integration
 
 Use an administrator account on Home Assistant Core **2026.10 or later**. The integration has been tested on **Core 2026.11.0**.
@@ -37,7 +43,7 @@ Remote delivery stays off until you configure the push provider.
 
 ## Install the push provider
 
-On **Home Assistant OS**, choose **Install the push provider** in the setup dialog, or later from **Settings → Devices & services → Home Live Activities → Configure**. Supervisor adds this repository as an add-on repository, then builds, configures and starts **Home Live Activities Push** on the device. The integration creates the service credential and checks that the provider answers. No Samba, SSH or copied credentials are needed. The provider starts in `fixture` mode, which records requests and never contacts Apple. If you already installed the provider as a local add-on, setup reuses it and its credential. [Add-on details](provider/DOCS.md)
+On **Home Assistant OS**, choose **Install the push provider** in the setup dialog, or later from **Settings → Devices & services → Home Live Activities → Configure**. Supervisor adds this repository as an add-on repository, then builds, configures and starts **Home Live Activities Push** on the device. The integration creates the service credential and checks that the provider answers. No Samba, SSH or copied credentials are needed. The provider starts in test mode (`fixture`), which records requests and never contacts Apple. The **Live Activities** panel shows this as **Test mode** until you add the APNs key. If you already installed the provider as a local add-on, setup reuses it and its credential. [Add-on details](provider/DOCS.md)
 
 Without Supervisor (Home Assistant Container or Core), run the provider as a standalone container, then enter its URL, service credential and APNs environment under **Configure → Use an external provider**. [Standalone provider and APNs setup](docs/remote-live-activities.md#set-up-a-test-installation)
 
@@ -45,9 +51,9 @@ Without Supervisor (Home Assistant Container or Core), run the provider as a sta
 
 1. Build the **HomeAssistantAddon** scheme in Xcode for an iPhone on **iOS 17.4 or later**. Connecting the app requires a reachable HTTPS Home Assistant URL. [Signing and onboarding](docs/home-assistant-onboarding.md#configure-a-signed-iphone-build)
 2. In the app, open **Servers → Add server**, sign in, then select **Register this iPhone** from the server details.
-3. Open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity** and a starting point such as an entity state, waste collection, 3D print or watering. Lay out the blocks and buttons, choose the phones, and render a preview before enabling it. The same panel lists registered phones so you can rename them. Scripts can send ordinary notifications with `home_live_activities.send_notification`. [Dashboard and YAML examples](docs/custom-activities.md)
+3. Open **Live Activities** in the Home Assistant sidebar as an administrator, then choose **New activity** and a starting point such as an entity state, waste collection, 3D print or watering. Lay out the blocks and buttons, choose the phones, and check the live preview. After saving, **Show on my phone** puts the activity on its phones for two minutes, whatever its condition says. The same panel lists registered phones so you can rename them. Scripts can send ordinary notifications with `home_live_activities.send_notification`. [Dashboard and YAML examples](docs/custom-activities.md)
 
-To deliver activities to an iPhone, open **Configure → Add or replace the APNs key** and paste the `.p8` key with its Team ID and Key ID once. The integration hands the key to the provider and does not keep it, then switches the provider to Apple delivery. Use `development` for Debug builds and `production` for TestFlight. The [build tracker](BUILD_TRACKER.md) records the current verification status.
+To deliver activities to an iPhone, open **Configure → Add or replace the APNs key** and upload the `.p8` key with its Team ID and Key ID once. The dialog links to the Keys page of the Apple Developer account where the key is created. The integration hands the key to the provider and does not keep it, then switches the provider to Apple delivery. Use `development` for Debug builds and `production` for TestFlight. The [build tracker](BUILD_TRACKER.md) records the current verification status.
 
 ## Update or uninstall
 

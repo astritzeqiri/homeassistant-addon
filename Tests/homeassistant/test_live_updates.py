@@ -162,3 +162,75 @@ class SendTests(TestCase):
             self.assertEqual(len(engine.open_records("custom")), 1)
 
         run(scenario())
+
+
+class ExtraTests(TestCase):
+    def setUp(self):
+        _, _, self.clock = make()
+        self.now = self.clock()
+
+    def test_subtitle_rows_actions_and_blocks(self):
+        update = live.parse(call(title="Washer", message="Rinsing", data={
+            "tag": "w", "live_update": True, "subtitle": "Utility room",
+            "rows": {"Program": "Cotton 40°", "Spin": "1200"},
+            "actions": [{"action": "PAUSE_WASHER", "title": "Pause", "icon": "sfsymbols:pause.fill"},
+                        {"action": "STOP", "title": "Stop", "destructive": True}],
+            "blocks": [{"type": "divider"}]}), self.now)
+        view = live.content(update)
+        self.assertEqual([block["type"] for block in view["blocks"]], ["header", "text", "rows", "divider", "buttons"])
+        self.assertEqual(view["blocks"][0]["subtitle"], "Utility room")
+        self.assertEqual(view["blocks"][2]["items"][0], {"label": "Program", "value": "Cotton 40°"})
+        self.assertEqual(view["blocks"][4]["items"], [
+            {"id": "pause_washer", "label": "Pause", "symbol": "pause.fill"},
+            {"id": "stop", "label": "Stop", "style": "destructive"}])
+
+    def test_rejects_bad_extras(self):
+        base = {"tag": "w", "live_update": True}
+        for data in ({"actions": [{"action": "A", "title": "x"}] * 2},
+                     {"actions": [{"action": "REPLY", "title": "Reply"}]},
+                     {"actions": [{"action": "A"}]},
+                     {"rows": [{"label": "only"}]},
+                     {"blocks": [{"type": "buttons", "items": [{"id": "a", "label": "A"}]}]},
+                     {"blocks": [{"type": "nope"}]},
+                     {"blocks": [{"type": "divider"}] * 8}):
+            with self.subTest(data=data), self.assertRaises(contract.ContractError):
+                live.content(live.parse(call(message="m", data={**base, **data}), self.now))
+
+    def test_notify_names_follow_the_phones(self):
+        devices = {"a" * 32: {"name": "Astrit’s iPhone", "registered_at": "1"},
+                   "b" * 32: {"name": "Astrit's iPhone", "registered_at": "2"},
+                   "c" * 32: {"name": "x", "display_name": "Kitchen iPad", "registered_at": "3"}}
+        self.assertEqual(live.service_names(devices), {
+            "live_activities": "all", "live_activities_astrit_s_iphone": "a" * 32,
+            "live_activities_astrit_s_iphone_2": "b" * 32, "live_activities_kitchen_ipad": "c" * 32})
+
+    def test_companion_notify_calls_translate(self):
+        raw = live.from_notify("d" * 32, "Cycle started", "Washer", {"tag": "w", "live_update": True, "progress": 1})
+        self.assertEqual(raw, {"device_id": "d" * 32, "message": "Cycle started", "title": "Washer",
+                               "data": {"tag": "w", "live_update": True, "progress": 1}})
+        self.assertTrue(live.wanted(live.from_notify("all", "clear_notification", None, {"tag": "w"})))
+        plain = live.from_notify("all", "Door open", "Alarm", {
+            "subtitle": "Front", "url": "/lovelace/0", "push": {"sound": "none", "interruption-level": "passive"},
+            "group": "doors", "image": "/local/x.jpg", "actions": [{"action": "A", "title": "A"}]})
+        self.assertEqual(plain, {"device_id": "all", "message": "Door open", "title": "Alarm", "subtitle": "Front",
+                                 "url": "/lovelace/0", "group": "doors", "sound": False,
+                                 "interruption_level": "passive"})
+        core.notifications.parse(plain)
+
+    def test_a_button_press_reports_the_action_as_written(self):
+        engine, _, clock = make()
+
+        async def scenario():
+            device = await registered(engine)
+            now = clock()
+            await live.send(engine, live.parse(call(message="m", data={
+                "tag": "w", "live_update": True, "actions": [{"action": "PAUSE_WASHER", "title": "Pause"}]}), now), now)
+            record = live.open_record(engine, device, "w")
+            self.assertEqual(live.pressed(engine, record, "pause_washer"),
+                             {"action": "PAUSE_WASHER", "tag": "w", "device_id": device})
+            self.assertIsNone(live.pressed(engine, record, "other"))
+            # An update without the buttons removes them.
+            await live.send(engine, live.parse(call(message="m2", tag="w", live_update=True), now), now)
+            self.assertIsNone(live.pressed(engine, live.open_record(engine, device, "w"), "pause_washer"))
+
+        run(scenario())

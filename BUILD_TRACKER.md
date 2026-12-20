@@ -1,5 +1,34 @@
 # Home Assistant Live Activities build tracker
 
+**Integration 0.8.5** released on 2026-12-20 as tag `v0.8.5` with a GitHub release. It covers the two sections below.
+
+## Notify actions and richer action-sent activities — released in 0.8.5
+
+- **`notify.live_activities_<phone>`.** One notify action per registered phone, named like the Companion app's `notify.mobile_app_<phone>`, so Companion app Live Activity calls work by changing the action name. They translate to `send_notification` (`core/live_updates.from_notify`, `notify_actions.py`), and the names follow phone renames.
+- **More of the Companion app's fields.** Activities sent from an action take a subtitle, label and value rows, buttons in the actionable notification format (`action`, `title`, icon) and extra dashboard layout blocks. A button press fires the event with the action as written, such as `PAUSE_WASHER`. Bad extras are rejected.
+- [x] Local HA-free checks: 127 Home Assistant tests and 26 provider tests (7 skipped without aiohttp) passed on 2026-12-20.
+- [ ] Check the notify actions and a button press in a real Home Assistant and on a signed iPhone.
+
+## Path to the first activity on a phone — released in 0.8.5
+
+A design review found that a new user could not tell test mode from real delivery, so they built activities that never reached the phone. These changes address that:
+
+- **Requirements up front.** The README and the first setup step say that delivery needs an APNs key from the Apple Developer team that signs the app (`com.astritzeqiri.homeassistantaddon`). Without it the provider runs in test mode.
+- **Honest provider status.** The dashboard asks the provider's `/v1/health` at most every 30 seconds (`provider_manager.async_provider_status`). The panel shows **Test mode**, **Delivering to Apple**, **Not connected**, **Not answering** or **Credential rejected**. In test mode, **Send test** says that nothing reaches the phone, instead of "accepted".
+- **Easier Apple key step.** The APNs step accepts an uploaded `.p8` file (new `file_upload` dependency), and pasting still works. It has numbered steps linking to Apple's Keys page, and hints for the Team ID and Key ID. With no key at all, it shows `missing_key`.
+- **Next steps.** The setup success dialog lists them, and the panel shows a four-step checklist (provider, Apple key, phone, activity) until every step is done.
+- **Add-on link fixed.** The provider card's **Add-on** link opened the default dashboard, because Home Assistant 2026.11 moved add-on pages from `/hassio/addon/<slug>` to `/config/app/<slug>`. It now opens `/config/app/<slug>/config`, the add-on's configuration tab. The route was confirmed in the HA 2026.11.0 frontend bundle, but not checked in 2026.10.
+- **Show on my phone.** `dashboard/test_activity` starts a saved activity on its phones for two minutes under its own `custom:<id>:test-<time>` key, whatever its condition says. A timer ends it, and tests left open by a restart end at startup. The activity's real run is untouched, and buttons answer `closed`. Phones that cannot show it are reported and not left queued.
+
+Progress:
+
+- [x] Local HA-free checks: 122 Home Assistant tests passed, including 5 new test-run tests. 26 provider tests ran, with 7 skipped without aiohttp.
+- [x] Network-disabled HA Core 2026.11.0 container smoke tests passed with fixture APNs only:
+  - `run_custom_smoke.py`: the dashboard reports test mode; a test run starts beside the real run, ends by itself after its timer, and leaves the run alone; phone users are refused.
+  - `run_managed_provider_smoke.py`: the setup success dialog carries the next steps; a missing key and a non-key upload are rejected; an uploaded `.p8` is stored by the provider.
+- [x] Panel checked in a browser harness with sample data: a fresh install, test mode and Apple delivery, including the checklist, provider card, test-run messages and the save-first state. It was not checked inside a real Home Assistant frontend.
+- [ ] Verify the file upload in a real Home Assistant frontend, and **Show on my phone** on a signed iPhone through the real provider. Nothing was sent to Apple, and no live installation was changed.
+
 ## Live Activities from an action, like the Companion app — released in 0.8.4
 
 `home_live_activities.send_notification` now accepts the Home Assistant Companion app's Live Activity fields, so a Live Activity can be sent without a dashboard definition. `live_update: true` with a `tag` starts it, and the same tag updates it. `message: clear_notification` ends it, and the same tag then starts a new one. The fields can sit flat or in the Companion app's nested `data:`. The integration builds the view itself in `core/live_updates.py`: a header with a symbol mapped from `mdi:` icons and the critical text, the message, progress, a timer, and Dynamic Island glances. Fields the app cannot draw are accepted and listed as `ignored`, including background and text colours, bar direction and relevance. These activities use the reserved template `live_update`, have no buttons and cannot be restored. A start for a phone that cannot show it is not kept. The app needed no change, because it is a generic renderer. See [Live Activities from an action](docs/custom-activities.md#live-activities-from-an-action).

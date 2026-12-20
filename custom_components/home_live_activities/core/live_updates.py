@@ -6,6 +6,12 @@ with the tag ends it. No dashboard definition is needed: this module builds
 the activity view from the Companion app's fields (title, message,
 critical_text, progress, chronometer, notification_icon and colours).
 
+Beyond the Companion app, a call may add ``subtitle``, ``rows`` (label and
+value lines), ``actions`` (up to three buttons, in the Companion app's
+actionable notification format) and ``blocks`` (any layout blocks of the
+dashboard editor). A button press fires the ``home_live_activities_action``
+event with the action, the tag and the phone.
+
 The Companion app reads these fields from ``data:`` inside the notify data, so
 they may also be nested there and a notify payload can be pasted unchanged.
 Fields that only the Companion app or Android can show are accepted and
@@ -38,11 +44,15 @@ TOP_FIELDS = {"device_id", "message", "title", "url", "tag", "data"}
 FIELDS = {
     "live_update", "tag", "title", "message", "critical_text", "progress", "progress_max", "chronometer",
     "when", "when_relative", "notification_icon", "notification_icon_color", "color", "progress_bar_color",
-    "url",
+    "url", "subtitle", "rows", "actions", "blocks",
 }
+EVENT = "home_live_activities_action"
+MAX_ROWS = view.MAX_ITEMS["rows"]
+MAX_ACTIONS = view.MAX_ITEMS["buttons"]
+ACTION_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 # Accepted so a Companion app or Android payload works unchanged, but not drawn by this app.
 IGNORED = {"silent", "background_color", "text_color", "progress_bar_direction", "relevance_score",
-           "alert_once", "sticky", "subtitle", "sound", "interruption_level", "group"}
+           "alert_once", "sticky", "sound", "interruption_level", "group"}
 # The engine retries these when the phone or provider changes; an ad hoc activity is not kept for that.
 HARD_BLOCKERS = ("provider_not_configured", "environment_mismatch", "live_activities_disabled",
                  "not_supported_by_app")
@@ -102,6 +112,10 @@ class LiveUpdate:
     color: str | None = None
     bar_color: str | None = None
     url: str | None = None
+    subtitle: str | None = None
+    rows: tuple[dict[str, Any], ...] = ()
+    actions: tuple[dict[str, Any], ...] = ()
+    blocks: tuple[dict[str, Any], ...] = ()
     ignored: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -200,6 +214,89 @@ def _instant(raw: dict[str, Any], now: datetime) -> datetime | None:
         raise _fail("when must be a Unix time, or seconds from now with when_relative") from err
 
 
+def _rows(value: Any) -> tuple[dict[str, Any], ...]:
+    """Label and value lines: a list of {label, value, icon, color}, or a mapping of label to value."""
+    if value in (None, "", [], {}):
+        return ()
+    if isinstance(value, dict):
+        value = [{"label": label, "value": text} for label, text in value.items()]
+    if not isinstance(value, list) or len(value) > MAX_ROWS:
+        raise _fail(f"rows must list up to {MAX_ROWS} entries of label and value")
+    rows = []
+    for index, item in enumerate(value):
+        where = f"rows[{index}]"
+        if not isinstance(item, dict) or set(item) - {"label", "value", "icon", "color"}:
+            raise _fail(f"{where} must be an object with label, value, and optionally icon and color")
+        label = _text(item.get("label"), f"{where}.label", view.LIMITS["label"])
+        text = _text(item.get("value"), f"{where}.value", view.LIMITS["value"])
+        if label is None or text is None:
+            raise _fail(f"{where} needs a label and a value")
+        row: dict[str, Any] = {"label": label, "value": text}
+        if item.get("icon"):
+            row["symbol"] = symbol(item["icon"])
+        if tint := color(item.get("color")):
+            row["color"] = tint
+        rows.append(row)
+    return tuple(rows)
+
+
+def button_id(action: str) -> str:
+    """The layout id of a Companion app action such as PAUSE_WASHER."""
+    ident = re.sub(r"[^a-z0-9_]+", "_", action.lower()).strip("_") or "action"
+    if not ident[0].isalpha():
+        ident = "a_" + ident
+    return ident[:32]
+
+
+def _actions(value: Any) -> tuple[dict[str, Any], ...]:
+    """Buttons in the Companion app's actionable notification format: action, title, and an icon."""
+    if value in (None, "", []):
+        return ()
+    if not isinstance(value, list) or len(value) > MAX_ACTIONS:
+        raise _fail(f"actions must list up to {MAX_ACTIONS} buttons")
+    actions, ids = [], set()
+    for index, item in enumerate(value):
+        where = f"actions[{index}]"
+        if not isinstance(item, dict):
+            raise _fail(f"{where} must be an object with action and title")
+        action = item.get("action")
+        if not isinstance(action, str) or not ACTION_PATTERN.match(action) or action == "REPLY":
+            raise _fail(f"{where}.action must be an identifier of letters, digits or . _ : - (REPLY is not supported)")
+        title = _text(item.get("title"), f"{where}.title", view.LIMITS["label"])
+        if title is None:
+            raise _fail(f"{where} needs a title")
+        ident = button_id(action)
+        if ident in ids:
+            raise _fail(f"{where}.action must differ from the other actions")
+        ids.add(ident)
+        button: dict[str, Any] = {"id": ident, "label": title, "action": action}
+        if item.get("icon"):
+            # The Companion app takes SF Symbols as sfsymbols:name.
+            icon = item["icon"]
+            button["symbol"] = symbol(icon[len("sfsymbols:"):] if isinstance(icon, str) and icon.startswith("sfsymbols:") else icon)
+        if item.get("destructive") is True or item.get("style") == "destructive":
+            button["style"] = "destructive"
+        elif item.get("style") == "prominent":
+            button["style"] = "prominent"
+        actions.append(button)
+    return tuple(actions)
+
+
+def _blocks(value: Any) -> tuple[dict[str, Any], ...]:
+    """Layout blocks of the dashboard editor, added after the generated ones."""
+    if value in (None, "", []):
+        return ()
+    if not isinstance(value, list) or len(value) > view.MAX_BLOCKS:
+        raise _fail(f"blocks must list up to {view.MAX_BLOCKS} layout blocks")
+    try:
+        parsed = tuple(view.parse_block(block, f"blocks[{index}]") for index, block in enumerate(value))
+    except view.ViewError as err:
+        raise _fail(str(err)) from err
+    if any(block["type"] == "buttons" for block in parsed):
+        raise _fail("use actions for buttons, so a press can be answered")
+    return parsed
+
+
 def parse(raw: Any, now: datetime) -> LiveUpdate:
     """Validate a ``send_notification`` call that starts, updates or ends a Live Activity."""
     if not isinstance(raw, dict):
@@ -248,7 +345,10 @@ def parse(raw: Any, now: datetime) -> LiveUpdate:
         message=_text(flat.get("message"), "message", view.LIMITS["text"]),
         critical_text=_text(flat.get("critical_text"), "critical_text", view.LIMITS["status"]),
         progress=progress, timer=timer, symbol=symbol(flat.get("notification_icon")), color=tint,
-        bar_color=color(flat.get("progress_bar_color")) or tint, url=url, ignored=tuple(ignored))
+        bar_color=color(flat.get("progress_bar_color")) or tint, url=url,
+        subtitle=_text(flat.get("subtitle"), "subtitle", view.LIMITS["subtitle"]),
+        rows=_rows(flat.get("rows")), actions=_actions(flat.get("actions")), blocks=_blocks(flat.get("blocks")),
+        ignored=tuple(ignored))
 
 
 def previous_title(record: dict[str, Any] | None) -> str | None:
@@ -263,6 +363,8 @@ def content(update: LiveUpdate, title: str | None = None) -> dict[str, Any]:
     """The activity view: a header, the message, progress and the timer, with Dynamic Island glances."""
     header: dict[str, Any] = {"type": "header", "symbol": update.symbol,
                               "title": update.title or title or DEFAULT_TITLE}
+    if update.subtitle:
+        header["subtitle"] = update.subtitle
     if update.critical_text:
         header["status"] = update.critical_text
     if update.color:
@@ -278,6 +380,14 @@ def content(update: LiveUpdate, title: str | None = None) -> dict[str, Any]:
         blocks.append(bar)
     if update.timer:
         blocks.append({"type": "timer", **update.timer})
+    if update.rows:
+        blocks.append({"type": "rows", "items": list(update.rows)})
+    blocks += update.blocks
+    if update.actions:
+        blocks.append({"type": "buttons", "items": [
+            {name: value for name, value in button.items() if name != "action"} for button in update.actions]})
+    if len(blocks) > view.MAX_BLOCKS:
+        raise _fail(f"the activity has {len(blocks)} blocks; it can show at most {view.MAX_BLOCKS}")
     leading: dict[str, Any] = {"symbol": update.symbol}
     if update.timer:
         glance: dict[str, Any] = {"timer": update.timer}
@@ -338,6 +448,29 @@ async def send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any]
         return await _send(engine, update, now)
 
 
+def _remember(engine: Any, key: str, update: LiveUpdate) -> None:
+    """Keep each button's Companion app action, so a press reports it as written."""
+    actions = engine.data["custom"].setdefault("live_actions", {})
+    open_keys = {record["activity_key"] for record in engine.open_records("custom")}
+    for stale in [item for item in actions if item not in open_keys and item != key]:
+        del actions[stale]
+    if update.actions:
+        actions[key] = {"tag": update.tag, "actions": {button["id"]: button["action"] for button in update.actions}}
+    else:
+        actions.pop(key, None)
+
+
+def pressed(engine: Any, record: dict[str, Any], button: str) -> dict[str, Any] | None:
+    """The event data for a press on an ad hoc activity's button, or None when it shows no such button."""
+    if not engine.shows(record, button):
+        return None
+    saved = engine.data["custom"].get("live_actions", {}).get(record["activity_key"]) or {}
+    action = (saved.get("actions") or {}).get(button)
+    if action is None:
+        return None
+    return {"action": action, "tag": saved.get("tag"), "device_id": record["device_id"]}
+
+
 async def _send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any]:
     devices = engine.data["devices"]
     results = []
@@ -353,6 +486,7 @@ async def _send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any
             continue
         view_content = content(update, previous_title(record))
         if record is not None:
+            _remember(engine, record["activity_key"], update)
             result = await engine.update(_request("update", device_id, record["activity_key"], now,
                                                   content=view_content))
             action = "update"
@@ -360,6 +494,7 @@ async def _send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any
             alert = {"title": update.title or DEFAULT_TITLE, "body": update.message or update.critical_text or "Started"}
             alert = {name: text[:120] for name, text in alert.items()}
             key = new_key(update.tag, now)
+            _remember(engine, key, update)
             result = await engine.start(_request("start", device_id, key, now, content=view_content, alert=alert))
             action = "start"
             if result.get("delivery") in HARD_BLOCKERS:
@@ -377,3 +512,60 @@ async def _send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any
     if update.ignored:
         result["ignored"] = list(update.ignored)
     return result
+
+
+# The Companion app's notify actions --------------------------------------------------------------
+
+NOTIFY_PREFIX = "live_activities"
+NOTIFICATION_KEYS = {"subtitle", "group", "tag", "url"}
+
+
+def service_names(devices: dict[str, dict[str, Any]], slugify: Any = None) -> dict[str, str]:
+    """One ``notify.live_activities_<phone>`` action per phone, as ``notify.mobile_app_<phone>`` in the
+    Companion app, plus ``notify.live_activities`` for every phone. Names that clash get _2, _3.
+    Home Assistant passes its own ``slugify``, the one that names the Companion app's actions."""
+    slugify = slugify or slug
+    names = {NOTIFY_PREFIX: "all"}
+    for ident, device in sorted(devices.items(), key=lambda item: (item[1].get("registered_at") or "", item[0])):
+        base = f"{NOTIFY_PREFIX}_{slugify(notifications.display_name(device)) or 'iphone'}"
+        name, count = base, 1
+        while name in names:
+            count += 1
+            name = f"{base}_{count}"
+        names[name] = ident
+    return names
+
+
+def slug(text: str) -> str:
+    """Home Assistant's slug of a name: lowercase ASCII letters, digits and single underscores."""
+    import unicodedata
+
+    # Punctuation such as the ’ in “Astrit’s iPhone” separates words, as in Home Assistant.
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "replace").decode().replace("?", " ")
+    return re.sub(r"[^a-z0-9]+", "_", ascii_text.lower()).strip("_") or "iphone"
+
+
+def from_notify(target: str, message: Any, title: Any, data: Any) -> dict[str, Any]:
+    """Turn a Companion app notify call into ``send_notification`` data for one phone or all.
+
+    A Live Activity call keeps its fields. An ordinary notification keeps the fields this app shows
+    (subtitle, group, tag, url, and push sound and interruption level) and drops the others."""
+    if data is not None and not isinstance(data, dict):
+        raise _fail("data must be a mapping")
+    data = dict(data or {})
+    raw: dict[str, Any] = {"device_id": target}
+    if message is not None:
+        raw["message"] = message
+    if title not in (None, ""):
+        raw["title"] = title
+    if wanted({**raw, "data": data}):
+        raw["data"] = data
+        return raw
+    raw.update({name: data[name] for name in NOTIFICATION_KEYS if data.get(name) not in (None, "")})
+    push = data.get("push") if isinstance(data.get("push"), dict) else {}
+    sound = push.get("sound")
+    if sound == "none" or (isinstance(sound, dict) and sound.get("name") == "none"):
+        raw["sound"] = False
+    if push.get("interruption-level") == "passive":
+        raw["interruption_level"] = "passive"
+    return raw

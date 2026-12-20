@@ -14,10 +14,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.util import dt as dt_util
 
-from . import dashboard, provider_manager
-from .core import contract, live_updates, notifications
+from . import dashboard, notify_actions, provider_manager
+from .core import contract, notifications
 from .core.contract import ContractError
 from .custom_runtime import DEFINITIONS_KEY
 from .proof import EndpointProofs
@@ -49,6 +48,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Load the registry, start schedules and expose admin dispatch actions."""
     hass.data[DOMAIN] = EndpointProofs()
+    provider_manager.async_forget_status(hass)
     runtime = Runtime(hass, entry, hass.data.get(YAML))
     await runtime.async_start()
     hass.data[RUNTIME] = runtime
@@ -94,23 +94,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return {**runtime.custom.status(), "devices": devices}
 
     async def send_notification(call: ServiceCall) -> dict[str, Any]:
-        assert runtime.engine is not None
-        raw = dict(call.data)
-        if live_updates.wanted(raw):
-            # live_update: true or clear_notification, as with the Companion app: no definition needed.
-            try:
-                now = dt_util.utcnow()
-                return await live_updates.send(runtime.engine, live_updates.parse(raw, now), now)
-            except ContractError as err:
-                raise HomeAssistantError(f"{err.code}: {err}") from err
-        try:
-            result = await runtime.engine.notify(notifications.parse(raw))
-        except ContractError as err:
-            raise HomeAssistantError(f"{err.code}: {err}") from err
-        if not result["sent"]:
-            reasons = ", ".join(f"{item['name']}: {item['status'].replace('_', ' ')}" for item in result["devices"])
-            raise HomeAssistantError(f"The notification was not sent ({reasons or 'no phones'})")
-        return result
+        # live_update: true or clear_notification, as with the Companion app: no definition needed.
+        return await notify_actions.deliver(runtime, dict(call.data))
 
     async_register_admin_service(hass, DOMAIN, "send_notification", send_notification,
                                  probatio.Schema({}, extra=probatio.ALLOW_EXTRA), SupportsResponse.OPTIONAL)
@@ -118,6 +103,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_register_admin_service(hass, DOMAIN, "list_activities", list_activities, probatio.Schema({}),
                                  SupportsResponse.ONLY)
     await dashboard.async_register(hass)
+    # notify.live_activities_<phone>, a drop-in for the Companion app's notify.mobile_app_<phone>.
+    runtime.custom.device_listeners.append(lambda: notify_actions.async_refresh(hass, runtime))
+    notify_actions.async_refresh(hass, runtime)
     return True
 
 
@@ -126,6 +114,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     for service in (*contract.EVENTS, *ADMIN_SERVICES):
         hass.services.async_remove(DOMAIN, service)
     dashboard.async_remove(hass)
+    notify_actions.async_remove(hass)
     runtime: Runtime | None = hass.data.pop(RUNTIME, None)
     if runtime:
         await runtime.async_stop()

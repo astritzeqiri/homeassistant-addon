@@ -8,10 +8,13 @@ import probatio
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util, slugify
 from homeassistant.loader import async_get_integration
 
-from .core import contract, custom, notifications, presets, view
+from .core import contract, custom, live_updates, notifications, presets, view
 from .core.engine import supports
+from . import provider_manager
 from .provider_manager import CONF_PROVIDER_ADDON
 from .runtime import DOMAIN, RUNTIME, Runtime
 
@@ -24,7 +27,7 @@ async def async_setup(hass: HomeAssistant) -> None:
         StaticPathConfig(MODULE, str(Path(__file__).with_name("dashboard.js")), False),
     ])
     for command in (read_dashboard, edit_activity, preview_activity, list_entities, build_preset, rename_device,
-                    test_notification):
+                    test_notification, test_live_activity, test_activity):
         websocket_api.async_register_command(hass, command)
 
 
@@ -58,6 +61,7 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
             user = await hass.auth.async_get_user(device["user_id"])
             owners[device["user_id"]] = user.name if user else None
     activities = runtime.custom.status()
+    actions = {target: name for name, target in live_updates.service_names(registry["devices"], slugify).items()}
     return {
         "activities": [
             {
@@ -84,11 +88,14 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
                 "environment": device["environment"],
                 "notifications": notifications.blocker(device, runtime.engine.provider_environment) or "ready",
                 "last_notification": device.get("last_notification"),
+                "notify_action": f"notify.{actions[ident]}",
             }
             for ident, device in registry["devices"].items()
         ],
         "provider_environment": runtime.engine.provider_environment,
         "provider_addon": runtime.entry.options.get(CONF_PROVIDER_ADDON),
+        "provider": await provider_manager.async_provider_status(hass, runtime.entry),
+        "supervisor": provider_manager.supervisor_available(hass),
         "max_activities": custom.MAX_DEFINITIONS,
         "layout": {
             "version": view.LAYOUT_VERSION,
@@ -210,3 +217,72 @@ async def test_notification(hass: HomeAssistant, connection: websocket_api.Activ
             connection.send_error(msg["id"], err.code, str(err))
             return
         connection.send_result(msg["id"], {"result": result["devices"][0], **await _snapshot(hass, runtime)})
+
+
+TEST_TAG = "home-live-activities-test"
+TEST_SECONDS = 120
+
+
+def test_live_payload(device_id: str) -> dict[str, Any]:
+    """What the test sends: the Companion app's fields, with this integration's rows and a button."""
+    return {
+        "device_id": device_id, "title": "Test Live Activity", "message": "Sent from the Live Activities dashboard",
+        "data": {
+            "live_update": True, "tag": TEST_TAG, "notification_icon": "mdi:home-assistant",
+            "critical_text": "Test", "progress": 1, "progress_max": 2, "chronometer": True,
+            "when": TEST_SECONDS, "when_relative": True,
+            "subtitle": "Ends on its own in two minutes",
+            "rows": [{"label": "Sent by", "value": "Dashboard", "icon": "mdi:cellphone"}],
+            "actions": [{"action": "HOME_LIVE_ACTIVITIES_TEST", "title": "Press me"}],
+        },
+    }
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/dashboard/test_live_activity",
+    probatio.Required("device_id"): probatio.All(str, probatio.Length(min=32, max=32)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def test_live_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Show a Live Activity on one phone for two minutes, as an action with live_update: true would."""
+    if runtime := _runtime(hass, connection, msg):
+        engine = runtime.engine
+        try:
+            now = dt_util.utcnow()
+            result = await live_updates.send(engine, live_updates.parse(test_live_payload(msg["device_id"]), now), now)
+        except contract.ContractError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
+
+        async def finish(_now: Any) -> None:
+            if hass.data.get(RUNTIME) is not runtime:
+                return
+            clear = {"device_id": msg["device_id"], "message": live_updates.CLEAR, "tag": TEST_TAG}
+            at = dt_util.utcnow()
+            await live_updates.send(engine, live_updates.parse(clear, at), at)
+
+        # Sending the test again restarts its two minutes.
+        timers = hass.data.setdefault(f"{DOMAIN}_live_tests", {})
+        if cancel := timers.pop(msg["device_id"], None):
+            cancel()
+        timers[msg["device_id"]] = cancel = async_call_later(hass, TEST_SECONDS, finish)
+        runtime.entry.async_on_unload(cancel)
+        connection.send_result(msg["id"], {"result": result["devices"][0], **await _snapshot(hass, runtime)})
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/dashboard/test_activity",
+    probatio.Required("activity_id"): probatio.All(str, probatio.Length(min=1, max=32)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def test_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Show a saved activity on its phones for two minutes, whatever its condition says."""
+    if runtime := _runtime(hass, connection, msg):
+        try:
+            result = await runtime.custom.test_run(msg["activity_id"])
+        except contract.ContractError as err:
+            connection.send_error(msg["id"], err.code, str(err))
+            return
+        connection.send_result(msg["id"], {"result": result, **await _snapshot(hass, runtime)})

@@ -289,11 +289,35 @@ async def test_core(config_path: Path):
             persisted = (await admin_socket("dashboard/read"))["result"]
             assert any(item["definition"] == current for item in persisted["activities"])
             assert events()[before_dashboard:] == ["start"], "reload keeps the same run"
+            assert persisted["provider"] == {"state": "test", "environment": "development"}, persisted["provider"]
+
+            # Show on my phone: a short start under its own key, ended by a timer, beside the real run.
+            denied = await phone("dashboard/test_activity", activity_id="dryer")
+            assert denied["error"]["code"] == "unauthorized", denied
+            sys.modules["custom_components.home_live_activities.core.custom"].TEST_SECONDS = 2
+            run_key = next(item["run"] for item in persisted["activities"] if item["id"] == "dryer")
+            tested = (await admin_socket("dashboard/test_activity", activity_id="dryer"))["result"]
+            assert ":test-" in tested["result"]["key"] and tested["result"]["seconds"] == 2, tested["result"]
+            assert [item["device_id"] for item in tested["result"]["devices"]] == [new["device_id"]], tested["result"]
+            await wait_for(events, before_dashboard + 2)
+            assert events()[before_dashboard:] == ["start", "start"], events()
+            assert transport.requests[-1]["body"]["aps"]["attributes"]["template"] == "dryer"
+            missing = await admin_socket("dashboard/test_activity", activity_id="nothing")
+            assert missing["error"]["code"] == "not_found", missing
+            await asyncio.sleep(3)
+            await hass.async_block_till_done()
+            runtime = hass.data["home_live_activities_runtime"]
+            ended = [record["phase"] for record in runtime.engine.data["activities"].values()
+                     if ":test-" in record["activity_key"]]
+            assert ended and all(phase not in ("starting", "active") for phase in ended), ended
+            after = (await admin_socket("dashboard/read"))["result"]
+            assert next(item["run"] for item in after["activities"] if item["id"] == "dryer") == run_key
+            before_delete = len(events())
             deleted = (await admin_socket("dashboard/edit", activity_id="dryer", expected=current, definition=None))["result"]
             assert [item["id"] for item in deleted["activities"]] == ["washer"]
             await hass.async_block_till_done()
-            await wait_for(events, before_dashboard + 2)
-            assert events()[before_dashboard:] == ["start", "end"]
+            await wait_for(events, before_delete + 1)
+            assert events()[before_delete:] == ["end"], events()
             await admin_socket.socket.close()
 
             # A Live Activity sent straight from the action, with a Companion app payload and no definition.
@@ -330,6 +354,60 @@ async def test_core(config_path: Path):
                 "device_id": "New iPhone", "message": "clear_notification", "tag": "never_started"},
                 blocking=True, return_response=True)
             assert plain["devices"][0]["status"] == "not_running" and len(events()) == before_live + 3
+
+            # The drop-in for notify.mobile_app_<phone>: the same call, renamed, with this integration's extras.
+            assert hass.services.has_service("notify", "live_activities_new_iphone")
+            assert hass.services.has_service("notify", "live_activities")
+            pressed_events = []
+            hass.bus.async_listen("home_live_activities_action", lambda event: pressed_events.append(event.data))
+            await hass.services.async_call("notify", "live_activities_new_iphone", {
+                "message": "Cycle started", "title": "Washing Machine",
+                "data": {"tag": "washer_drop_in", "live_update": True, "progress": 1, "progress_max": 4,
+                         "notification_icon": "mdi:washing-machine", "subtitle": "Utility room",
+                         "rows": {"Program": "Cotton 40°"},
+                         "actions": [{"action": "PAUSE_WASHER", "title": "Pause"}]}}, blocking=True)
+            await wait_for(events, before_live + 4)
+            aps = transport.requests[-1]["body"]["aps"]
+            dropped = aps["content-state"]["view"]
+            assert [block["type"] for block in dropped["blocks"]] == ["header", "text", "progress", "rows", "buttons"], dropped
+            assert dropped["blocks"][0]["subtitle"] == "Utility room"
+            lifecycle = aps["attributes"]["lifecycleID"]
+            await phone("activity/associate", device_id=new["device_id"], lifecycle_id=lifecycle,
+                        activitykit_id="fixture-drop-in", token=UPDATE, state="active")
+            press = dict(device_id=new["device_id"], lifecycle_id=lifecycle, button_id="pause_washer",
+                         request_id="live-press-0001")
+            assert (await phone("activity/press", **press))["result"] == {"status": "done", "ended": False}
+            assert (await phone("activity/press", **press))["result"] == {"status": "done", "ended": False}
+            assert (await phone("activity/press", **{**press, "button_id": "nope", "request_id": "live-press-0002"}))[
+                "result"] == {"status": "unsupported"}
+            await hass.async_block_till_done()
+            assert pressed_events == [{"action": "PAUSE_WASHER", "tag": "washer_drop_in",
+                                       "device_id": new["device_id"]}], pressed_events
+            await hass.services.async_call("notify", "live_activities_new_iphone", {
+                "message": "clear_notification", "data": {"tag": "washer_drop_in"}}, blocking=True)
+            await wait_for(events, before_live + 5)
+            assert events()[before_live + 3:] == ["start", "end"], events()
+
+            # The dashboard's test Live Activity, and each phone's action shown beside it.
+            admin_socket = await Socket.open(client, admin_access)
+            tested_live = (await admin_socket("dashboard/test_live_activity", device_id=new["device_id"]))["result"]
+            assert tested_live["result"]["action"] == "start", tested_live["result"]
+            assert next(item for item in tested_live["devices"] if item["id"] == new["device_id"])[
+                "notify_action"] == "notify.live_activities_new_iphone"
+            await wait_for(events, before_live + 6)
+            test_view = transport.requests[-1]["body"]["aps"]["content-state"]["view"]
+            assert [block["type"] for block in test_view["blocks"]] == [
+                "header", "text", "progress", "timer", "rows", "buttons"], test_view
+            refused = await stranger("dashboard/test_live_activity", device_id=new["device_id"])
+            assert not refused["success"], "admins only"
+            await hass.services.async_call("notify", "live_activities_new_iphone", {
+                "message": "clear_notification", "data": {"tag": "home-live-activities-test"}}, blocking=True)
+            await wait_for(events, before_live + 7)
+            renamed = await admin_socket("dashboard/rename_device", device_id=new["device_id"], name="Laundry phone")
+            assert renamed["success"], renamed
+            assert hass.services.has_service("notify", "live_activities_laundry_phone")
+            assert not hass.services.has_service("notify", "live_activities_new_iphone")
+            await admin_socket.socket.close()
 
             from custom_components.home_live_activities.diagnostics import async_get_config_entry_diagnostics
             diagnostics = json.dumps(await async_get_config_entry_diagnostics(hass, entry), default=str)

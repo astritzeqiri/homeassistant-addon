@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Home Live Activities",
-        "description": "Allow the iPhone app to verify its addresses, register this phone for Live Activities, and receive pushes through your private APNs provider.",
+        "description": "Lets the iPhone app register this phone and show Live Activities that you design in Home Assistant.\n\nDelivering to an iPhone needs an APNs key (.p8) from the Apple Developer team that signs the Home Live Activities iPhone app ({bundle_id}). Until you add one, the push provider runs in test mode: it records pushes and nothing reaches a phone.",
         "menu_options": {
           "install_provider": "Install the push provider (recommended)",
           "without_provider": "Set up without a provider, or connect an external one later"
@@ -11,16 +11,16 @@
       },
       "confirm": {
         "title": "Home Live Activities",
-        "description": "Allow the iPhone app to verify its addresses, register this phone for Live Activities, and receive pushes through your private APNs provider. Pushes stay off until the provider is configured in the integration options."
+        "description": "Lets the iPhone app register this phone and show Live Activities that you design in Home Assistant.\n\nDelivering to an iPhone needs an APNs key (.p8) from the Apple Developer team that signs the Home Live Activities iPhone app ({bundle_id}). Until you add one, the push provider runs in test mode: it records pushes and nothing reaches a phone.\n\nPushes stay off until you connect a push provider under Configure."
       },
       "install_provider": {
         "title": "Install the push provider",
-        "description": "Supervisor adds the Home Live Activities add-on repository, then installs, configures and starts the push provider on this device. The integration creates the service credential itself. The provider starts in fixture mode, which records pushes and never contacts Apple, until you add an APNs key.",
+        "description": "Supervisor adds the Home Live Activities add-on repository, then installs, configures and starts the push provider on this device. The integration connects to it for you. The provider starts in test mode, which records pushes and never contacts Apple, until you add an APNs key under Configure.",
         "data": {
-          "provider_environment": "APNs environment"
+          "provider_environment": "App build"
         },
         "data_description": {
-          "provider_environment": "Development for Xcode builds, production for TestFlight."
+          "provider_environment": "Development for an app installed from Xcode, production for TestFlight. It must match how the app on the phone was installed."
         }
       }
     },
@@ -39,14 +39,18 @@
       "supervisor_unavailable": "Supervisor did not answer. Try again in a minute.",
       "provider_unhealthy": "The push provider started but did not answer on this host. Check the add-on's log, then choose Restart provider.",
       "provider_unauthorized": "The push provider rejected the service credential. Choose Restart provider to set it again.",
-      "addon_missing": "The push provider add-on is not installed. Choose Install push provider to install it again.",
+      "addon_missing": "The push provider add-on is not installed. Choose Install the push provider to install it again.",
       "invalid_environment": "Choose development or production.",
       "invalid_team_id": "Enter the 10-character Team ID from the Apple Developer portal.",
       "invalid_key_id": "Enter the 10-character Key ID of the APNs key.",
-      "invalid_key": "Paste the whole .p8 file, including the BEGIN and END lines. It must be an APNs authentication key.",
+      "invalid_key": "This is not an APNs key. Use the whole AuthKey_….p8 file from Apple, including the BEGIN and END lines.",
       "key_upload_failed": "The push provider could not store the key. Check the add-on's log, then try again.",
       "apns_not_active": "The push provider did not start with Apple delivery, so the previous settings were restored. Check the Team ID, Key ID and key, then try again.",
       "unknown": "Provider setup failed unexpectedly. Check the Home Assistant log, then try again."
+    },
+    "create_entry": {
+      "managed": "The push provider is running in test mode. Before an activity reaches a phone:\n\n1. Add the APNs key: choose **Configure → Add or replace the APNs key**.\n2. In the iPhone app, sign in to this server and select **Register this iPhone**.\n3. Open **Live Activities** in the sidebar and create an activity, then use **Show on my phone** to try it.",
+      "unmanaged": "Pushes are off until a push provider is connected. Before an activity reaches a phone:\n\n1. Connect a push provider: choose **Configure**.\n2. In the iPhone app, sign in to this server and select **Register this iPhone**.\n3. Open **Live Activities** in the sidebar and create an activity, then use **Show on my phone** to try it."
     }
   },
   "options": {
@@ -65,34 +69,39 @@
         "data": {
           "provider_url": "Provider URL",
           "provider_token": "Provider service credential",
-          "provider_environment": "APNs environment"
+          "provider_environment": "App build"
         },
         "data_description": {
           "provider_url": "HTTPS address of your provider. Plain HTTP is accepted only for a provider on this host's loopback interface.",
-          "provider_environment": "Development for Xcode builds, production for TestFlight."
+          "provider_environment": "Development for an app installed from Xcode, production for TestFlight. It must match how the app on the phone was installed."
         }
       },
       "install_provider": {
         "title": "Install the push provider",
-        "description": "Supervisor adds the Home Live Activities add-on repository, then installs, configures and starts the push provider on this device. The integration creates the service credential itself. The provider starts in fixture mode, which records pushes and never contacts Apple, until you add an APNs key.",
+        "description": "Supervisor adds the Home Live Activities add-on repository, then installs, configures and starts the push provider on this device. The integration connects to it for you. The provider starts in test mode, which records pushes and never contacts Apple, until you add an APNs key under Configure.",
         "data": {
-          "provider_environment": "APNs environment"
+          "provider_environment": "App build"
         },
         "data_description": {
-          "provider_environment": "Development for Xcode builds, production for TestFlight."
+          "provider_environment": "Development for an app installed from Xcode, production for TestFlight. It must match how the app on the phone was installed."
         }
       },
       "apns": {
         "title": "Apple push delivery",
-        "description": "Paste the APNs authentication key (.p8) once. It is sent to the push provider over this host's loopback interface and stored only there; Home Assistant does not keep it. Saving switches the provider from fixture mode to real Apple delivery.",
+        "description": "Adds the key that lets the push provider deliver to iPhones. You need it from the Apple Developer team that signs the app ({bundle_id}).\n\n1. Open [Certificates, Identifiers & Profiles → Keys]({keys_url}) and create a key with **Apple Push Notifications service (APNs)** enabled.\n2. Download the key. Apple lets you download it only once; the file is named `AuthKey_<Key ID>.p8`.\n3. Copy the Team ID from your [membership details]({membership_url}).\n\nThe key goes to the push provider on this device and is stored only there; Home Assistant does not keep it. Saving switches the provider from test mode to Apple delivery.",
         "data": {
           "apns_team_id": "Team ID",
           "apns_key_id": "Key ID",
-          "provider_environment": "APNs environment",
-          "apns_private_key": "APNs key (.p8 contents)"
+          "provider_environment": "App build",
+          "apns_key_file": "Key file (.p8)",
+          "apns_private_key": "Or paste the key"
         },
         "data_description": {
-          "provider_environment": "Development for Xcode builds, production for TestFlight."
+          "apns_team_id": "10 characters, from your Apple Developer membership details.",
+          "apns_key_id": "10 characters, shown next to the key in Apple's list and in the file name.",
+          "provider_environment": "Development for an app installed from Xcode, production for TestFlight. It must match how the app on the phone was installed.",
+          "apns_key_file": "Upload the AuthKey_….p8 file you downloaded from Apple.",
+          "apns_private_key": "Only if you cannot upload the file: paste its whole contents, including the BEGIN and END lines."
         }
       }
     },
@@ -106,7 +115,8 @@
       "short_token": "Use the provider's service credential of at least 32 characters.",
       "invalid_team_id": "Enter the 10-character Team ID from the Apple Developer portal.",
       "invalid_key_id": "Enter the 10-character Key ID of the APNs key.",
-      "invalid_key": "Paste the whole .p8 file, including the BEGIN and END lines. It must be an APNs authentication key."
+      "invalid_key": "This is not an APNs key. Use the whole AuthKey_….p8 file from Apple, including the BEGIN and END lines.",
+      "missing_key": "Upload the .p8 key file, or paste its contents."
     },
     "abort": {
       "repository_failed": "Supervisor could not add the Home Live Activities add-on repository. Check that Home Assistant can reach GitHub, then try again.",
@@ -117,11 +127,11 @@
       "supervisor_unavailable": "Supervisor did not answer. Try again in a minute.",
       "provider_unhealthy": "The push provider started but did not answer on this host. Check the add-on's log, then choose Restart provider.",
       "provider_unauthorized": "The push provider rejected the service credential. Choose Restart provider to set it again.",
-      "addon_missing": "The push provider add-on is not installed. Choose Install push provider to install it again.",
+      "addon_missing": "The push provider add-on is not installed. Choose Install the push provider to install it again.",
       "invalid_environment": "Choose development or production.",
       "invalid_team_id": "Enter the 10-character Team ID from the Apple Developer portal.",
       "invalid_key_id": "Enter the 10-character Key ID of the APNs key.",
-      "invalid_key": "Paste the whole .p8 file, including the BEGIN and END lines. It must be an APNs authentication key.",
+      "invalid_key": "This is not an APNs key. Use the whole AuthKey_….p8 file from Apple, including the BEGIN and END lines.",
       "key_upload_failed": "The push provider could not store the key. Check the add-on's log, then try again.",
       "apns_not_active": "The push provider did not start with Apple delivery, so the previous settings were restored. Check the Team ID, Key ID and key, then try again.",
       "unknown": "Provider setup failed unexpectedly. Check the Home Assistant log, then try again."

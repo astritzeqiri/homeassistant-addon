@@ -47,6 +47,14 @@ const glanceSlots = {
 };
 const palette = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "indigo", "gray"];
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const appBuilds = { development: "Xcode builds", production: "TestFlight builds" };
+// What a phone's delivery state means to the person who has to fix it.
+const deliveryLabels = {
+  provider_not_configured: "Push provider not connected",
+  environment_mismatch: "Installed from a different app build",
+  live_activities_disabled: "Live Activities off on this phone",
+  not_supported_by_app: "App update needed",
+};
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -237,6 +245,7 @@ class HomeLiveActivities extends HTMLElement {
           </div>
         </header>
         <div id="notice" role="status">Loading activities…</div>
+        <section id="setup" class="setup" aria-labelledby="setup-title" hidden></section>
         <div id="summary" class="summary"></div>
         <div class="workspace">
           <aside id="library" aria-label="Activities"></aside>
@@ -405,6 +414,7 @@ class HomeLiveActivities extends HTMLElement {
 
   renderOverview() {
     const { activities, devices, provider_environment, provider_addon, yaml_error } = this.data;
+    const provider = this.providerSummary();
     const ready = devices.filter((device) =>
       device.activities_enabled && device.token_ready && device.supports_custom
       && device.environment === provider_environment);
@@ -422,16 +432,17 @@ class HomeLiveActivities extends HTMLElement {
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("cloud-upload-outline")}</div>
-        <div><span>Push provider</span><strong>${provider_environment ? esc(words(provider_environment)) : "Not configured"}</strong>
+        <div><span>Push provider</span><strong>${esc(provider.label)}</strong><small>${esc(provider.note)}</small>
           <div class="summary-links">
             <a class="summary-link" href="${INTEGRATION}">Integration ${icon("arrow-right")}</a>
-            ${provider_addon ? `<a class="summary-link" href="/hassio/addon/${encodeURIComponent(provider_addon)}/info">Add-on ${icon("arrow-right")}</a>` : ""}
+            ${provider_addon ? `<a class="summary-link" href="/config/app/${encodeURIComponent(provider_addon)}/config">Add-on ${icon("arrow-right")}</a>` : ""}
           </div></div>
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("play-circle-outline")}</div>
         <div><span>Activities</span><strong>${running} active</strong><small>${activities.length} configured</small></div>
       </section>`;
+    this.renderSetup(ready.length);
     this.find("library").innerHTML = `
       <div class="library-heading"><h2>Activities</h2><span>${activities.length}</span></div>
       <label class="mobile-picker">Activity<select id="activity-picker">
@@ -448,11 +459,63 @@ class HomeLiveActivities extends HTMLElement {
         </button>`).join("") : '<p class="muted empty-list">No activities yet.</p>'}`;
   }
 
+  providerSummary() {
+    const { state, environment } = this.data.provider || {};
+    const builds = appBuilds[environment || this.data.provider_environment] || "";
+    const summaries = {
+      apple: ["Delivering to Apple", builds ? `For ${builds}` : ""],
+      test: ["Test mode", "Pushes are recorded, not sent to Apple"],
+      not_configured: ["Not connected", "Pushes are off"],
+      unreachable: ["Not answering", "Check the add-on, then refresh"],
+      unauthorized: ["Credential rejected", "Choose Restart provider under Configure"],
+    };
+    const [label, note] = summaries[state] || ["Unknown mode", "Update the push provider add-on"];
+    return { state, label, note };
+  }
+
+  // A checklist from installation to an activity on a phone. It disappears once every step is done.
+  renderSetup(readyPhones) {
+    const { state } = this.data.provider || {};
+    const connected = state === "apple" || state === "test";
+    const configure = (text) => `<a class="setup-link" href="${INTEGRATION}">${text} ${icon("arrow-right")}</a>`;
+    const steps = [
+      { done: connected, title: "Connect the push provider",
+        detail: state === "unreachable" ? "The provider is not answering. Check its add-on log, then refresh."
+          : state === "unauthorized" ? "The provider rejected the credential. Choose Restart provider under Configure."
+          : "Install it from the integration’s Configure menu, or connect an external one.",
+        action: configure("Configure") },
+      { done: state === "apple", title: "Add the Apple push key",
+        detail: "Until then the provider runs in test mode and nothing reaches a phone. Choose Configure → Add or replace the APNs key.",
+        action: connected && this.data.provider_addon ? configure("Add key") : "" },
+      { done: readyPhones > 0, title: "Register an iPhone",
+        detail: this.data.devices.length
+          ? "A phone is registered but cannot show activities yet. Manage phones shows why."
+          : "In the iPhone app, sign in to this server and select Register this iPhone.",
+        action: this.data.devices.length ? `<button type="button" class="setup-link" data-manage-phones>Manage phones ${icon("arrow-right")}</button>` : "" },
+      { done: this.data.activities.length > 0, title: "Create an activity",
+        detail: "Start from a preset, then choose Show on my phone to try it.",
+        action: `<button type="button" class="setup-link" data-new>New activity ${icon("arrow-right")}</button>` },
+    ];
+    const done = steps.filter((step) => step.done).length;
+    const setup = this.find("setup");
+    setup.hidden = done === steps.length;
+    if (setup.hidden) return void setup.replaceChildren();
+    setup.innerHTML = `
+      <div class="setup-head"><h2 id="setup-title">Get Live Activities on your iPhone</h2><span>${done} of ${steps.length} done</span></div>
+      <ol>${steps.map((step) => `
+        <li class="${step.done ? "done" : "todo"}">
+          <span class="setup-mark" aria-hidden="true">${icon(step.done ? "check-circle" : "circle-outline")}</span>
+          <div><strong>${step.title}</strong><span class="visually-hidden">${step.done ? "Done" : "To do"}</span>
+            ${step.done ? "" : `<small>${step.detail}</small>`}</div>
+          ${step.done ? "" : step.action}
+        </li>`).join("")}</ol>`;
+  }
+
   renderPhones() {
     const devices = this.data.devices;
     this.find("phones").innerHTML = `
       <summary class="phones-heading"><span>${icon("cellphone")}<strong>Manage phones</strong><span class="count">${devices.length}</span></span><span class="phones-toggle">${icon("chevron-down")}</span></summary>
-      <div class="phones-body"><p class="muted phones-help">Rename phones or send a test notification. Leave a name empty to use the app’s name.</p>
+      <div class="phones-body"><p class="muted phones-help">Rename phones, or send a test notification or Live Activity. Leave a name empty to use the app’s name. Automations can use each phone’s notify action in place of the Companion app’s <code>notify.mobile_app_…</code>.</p>
       ${devices.length ? devices.map((device) => `
         <article class="phone-row">
           <div class="phone-meta">
@@ -460,12 +523,14 @@ class HomeLiveActivities extends HTMLElement {
             <small>${esc(device.owner || "Unknown user")} · iOS ${esc(device.os_version)}${device.renamed ? " · App name: " + esc(device.app_name) : ""}</small>
             <small>${esc(this.phoneStatus(device))} · Notifications: ${esc(this.notificationStatus(device))}</small>
             ${device.last_notification ? `<small>Last notification: ${esc(words(device.last_notification.status))}</small>` : ""}
+            ${device.notify_action ? `<small>Action: <code>${esc(device.notify_action)}</code></small>` : ""}
           </div>
           <label>Name<input data-rename="${esc(device.id)}" value="${esc(device.name)}" maxlength="64" spellcheck="false"></label>
           <div class="phone-actions">
             <button class="secondary" data-save-name="${esc(device.id)}">Save name</button>
             ${device.renamed ? `<button class="secondary" data-reset-name="${esc(device.id)}">Use app name</button>` : ""}
             <button class="secondary" data-test-notify="${esc(device.id)}" ${device.notifications === "ready" ? "" : "disabled"}>Send test</button>
+            <button class="secondary" data-test-live="${esc(device.id)}" ${device.supports_custom && device.activities_enabled ? "" : "disabled"}>Test Live Activity</button>
           </div>
         </article>`).join("") : '<p class="muted empty-list">Connect the iPhone app to register a phone.</p>'}</div>`;
   }
@@ -557,6 +622,7 @@ class HomeLiveActivities extends HTMLElement {
       </div>`;
       return;
     }
+    this.testNote = null;
     this.draft = structuredClone(item?.definition ?? draft);
     this.readonly = item?.source === "yaml";
     this.original = item?.definition ?? null;
@@ -600,6 +666,10 @@ class HomeLiveActivities extends HTMLElement {
           </div>
           <div id="phone"></div>
           <ul id="warnings" class="warnings"></ul>
+          ${item ? `<div class="test-run">
+            <button type="button" class="secondary" id="test-run">${icon("cellphone-arrow-down")} Show on my phone</button>
+            <p id="test-run-note" class="test-run-note" role="status"></p>
+          </div>` : ""}
           <details id="rendered-fields" hidden>
             <summary>Rendered view</summary>
             <pre id="payload"></pre>
@@ -1177,13 +1247,70 @@ class HomeLiveActivities extends HTMLElement {
       this.renderOverview();
       this.renderPhones();
       const status = answer.result?.status;
-      this.notice(status === "accepted_by_provider"
-        ? "Test notification accepted by the provider. Check the phone."
-        : words(status || "delivery failed"), status !== "accepted_by_provider");
+      const accepted = status === "accepted_by_provider";
+      this.notice(!accepted ? deliveryLabels[status] || words(status || "delivery failed")
+        : this.data.provider?.state === "test"
+          ? "The push provider is in test mode, so it recorded the notification and nothing reaches the phone. Add the Apple push key to deliver."
+          : "Sent to Apple. It should appear on the phone within a few seconds.", !accepted);
     } catch (error) {
       this.notice(error.message || "Could not send the test notification.", true);
     } finally {
       this.mutating = false;
+    }
+  }
+
+  async testLiveActivity(id) {
+    if (this.mutating) return;
+    this.mutating = true;
+    try {
+      const answer = await this.request("test_live_activity", { device_id: id });
+      this.data = answer;
+      this.renderOverview();
+      this.renderPhones();
+      const status = answer.result?.status;
+      const accepted = ["accepted_by_provider", "start_unconfirmed", "awaiting_update_token"].includes(status);
+      this.notice(!accepted ? deliveryLabels[status] || words(status || "delivery failed")
+        : this.data.provider?.state === "test"
+          ? "The push provider is in test mode, so it recorded the Live Activity and nothing reaches the phone. Add the Apple push key to deliver."
+          : "Sent to Apple. The Live Activity should appear on the Lock Screen and end on its own in two minutes.", !accepted);
+    } catch (error) {
+      this.notice(error.message || "Could not send the test Live Activity.", true);
+    } finally {
+      this.mutating = false;
+    }
+  }
+
+  async testRun() {
+    const note = this.find("test-run-note");
+    const button = this.find("test-run");
+    if (this.mutating || !button || this.dirty) return;
+    this.mutating = true;
+    button.disabled = true;
+    this.testNote = null;
+    note.classList.remove("error");
+    note.textContent = "Starting…";
+    try {
+      const answer = await this.request("test_activity", { activity_id: this.selected });
+      this.data = answer;
+      this.renderOverview();
+      this.renderPhones();
+      const phones = answer.result.devices;
+      const name = (id) => this.data.devices.find((device) => device.id === id)?.name || "A phone";
+      const blocked = phones.filter((phone) => deliveryLabels[phone.status]);
+      const sent = phones.length - blocked.length;
+      const lines = [];
+      if (sent && this.data.provider?.state === "test") {
+        lines.push("Recorded in test mode, so nothing reaches a phone. Add the Apple push key to deliver.");
+      } else if (sent) {
+        lines.push(`Showing on ${plural(sent, "phone")} for 2 minutes. Its buttons don’t run during a test.`);
+      }
+      blocked.forEach((phone) => lines.push(`${name(phone.device_id)}: ${deliveryLabels[phone.status]}.`));
+      this.testNote = { text: lines.join(" "), error: !sent };
+    } catch (error) {
+      this.testNote = { text: error.message || "Could not start the test.", error: true };
+    } finally {
+      this.mutating = false;
+      this.updateSaveState();
     }
   }
 
@@ -1275,7 +1402,7 @@ class HomeLiveActivities extends HTMLElement {
     }
     if (this.mutating) return;
     if (id === "refresh") return void this.refresh();
-    if (id === "manage-phones") {
+    if (id === "manage-phones" || "managePhones" in dataset) {
       const phones = this.find("phones");
       phones.open = true;
       phones.querySelector("summary").focus();
@@ -1285,6 +1412,8 @@ class HomeLiveActivities extends HTMLElement {
     if (dataset.saveName) return void this.renamePhone(dataset.saveName);
     if (dataset.resetName) return void this.renamePhone(dataset.resetName, true);
     if (dataset.testNotify) return void this.testNotification(dataset.testNotify);
+    if (dataset.testLive) return void this.testLiveActivity(dataset.testLive);
+    if (id === "test-run") return void this.testRun();
     if (id === "preview") return void this.preview();
     if (id === "jump-preview") {
       this.find("phone").scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -1436,6 +1565,15 @@ class HomeLiveActivities extends HTMLElement {
     state.classList.toggle("dirty", this.dirty && !this.readonly);
     const discard = this.find("discard");
     if (discard) discard.hidden = !this.dirty;
+    const test = this.find("test-run");
+    if (test) {
+      test.disabled = this.dirty || this.mutating;
+      const note = this.find("test-run-note");
+      const result = !this.dirty && this.testNote;
+      note.textContent = this.dirty ? "Save your changes to show them on a phone."
+        : result ? result.text : "Shows it on this activity’s phones for 2 minutes, whatever its condition says.";
+      note.classList.toggle("error", Boolean(result?.error));
+    }
   }
 
   markDirty() {
@@ -1540,6 +1678,27 @@ const styles = `
   .summary-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
   .summary-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; min-height: 44px; margin-bottom: -8px; background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; font-size: 12px; }
   .summary-link ha-icon { --mdc-icon-size: 16px; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .setup { margin: 20px 0 0; padding: 16px 20px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+  .setup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .setup-head h2 { margin: 0; font-size: 17px; }
+  .setup-head span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .setup ol { list-style: none; margin: 8px 0 0; padding: 0; }
+  .setup li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--soft-line); }
+  .setup li:first-child { border-top: 0; }
+  .setup li > div { display: grid; gap: 2px; min-width: 0; }
+  .setup li strong { font-size: 14px; }
+  .setup li small { font-size: 13px; color: var(--muted); max-width: 70ch; }
+  .setup li.done strong { font-weight: 500; color: var(--muted); }
+  .setup-mark { color: var(--muted); padding-top: 1px; }
+  .setup li.done .setup-mark { color: var(--success); }
+  .setup-mark ha-icon { --mdc-icon-size: 22px; }
+  .setup-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -12px 0; padding: 0 4px; background: none; border: 0; color: inherit; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; cursor: pointer; }
+  .setup-link ha-icon { --mdc-icon-size: 16px; }
+  .test-run { display: grid; gap: 6px; margin-top: 12px; }
+  .test-run .secondary { justify-self: start; }
+  .test-run-note { margin: 0; font-size: 12px; color: var(--muted); }
+  .test-run-note.error { color: var(--error); }
   .summary-icon, .activity-icon, .empty-icon, .card-icon, .preset-icon, .block-icon {
     display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px;
     background: var(--tint); color: var(--accent);
@@ -1938,6 +2097,10 @@ const styles = `
     main { display: flex; flex-direction: column; }
     .heading { order: 0; }
     #notice { order: 1; }
+    #setup { order: 1; }
+    .setup { padding: 12px 16px 4px; }
+    .setup li { grid-template-columns: 24px minmax(0, 1fr); }
+    .setup li > .setup-link { grid-column: 2; justify-self: start; margin: -8px 0 -4px; }
     .workspace { order: 2; margin-top: 20px; }
     .summary { order: 3; margin-bottom: 0; }
     #phones { order: 4; }

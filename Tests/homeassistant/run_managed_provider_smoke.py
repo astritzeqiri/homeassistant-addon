@@ -157,6 +157,7 @@ async def test_core(config_path: Path, root: Path) -> list[str]:
         assert progress["type"] == "progress" and progress["progress_action"] == "install_provider", progress
         created = await advance(flows, menu["flow_id"], progress)
         assert created["type"] == "create_entry", created
+        assert created["description"] == "managed", "the success dialog lists the next steps"
         assert fake.calls == ["add_repository", "install", "set_options", "start"], fake.calls
         entry = hass.config_entries.async_entries(DOMAIN)[0]
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -210,9 +211,27 @@ async def test_core(config_path: Path, root: Path) -> list[str]:
             "apns_team_id": "short", "apns_key_id": "KEYID00000", "provider_environment": "production",
             "apns_private_key": key})
         assert rejected["errors"] == {"apns_team_id": "invalid_team_id"}, rejected
-        progress = await options_flow.async_configure(menu["flow_id"], {
-            "apns_team_id": "teamid0000", "apns_key_id": "KEYID00000", "provider_environment": "production",
-            "apns_private_key": key})
+        assert rejected["description_placeholders"]["keys_url"].startswith("https://developer.apple.com/"), rejected
+        ids = {"apns_team_id": "teamid0000", "apns_key_id": "KEYID00000", "provider_environment": "production"}
+        missing = await options_flow.async_configure(menu["flow_id"], ids)
+        assert missing["errors"] == {"base": "missing_key"}, missing
+
+        # The key arrives as an uploaded AuthKey_….p8 file. Stand in for Home Assistant's upload store.
+        import contextlib
+        from homeassistant.components import file_upload
+        good, bad = "6f1c2b9a-8e4d-4f30-92ab-45cd00000001", "6f1c2b9a-8e4d-4f30-92ab-45cd00000002"
+        uploads = {good: root / "AuthKey_KEYID00000.p8", bad: root / "notes.txt"}
+        uploads[good].write_text(key)
+        uploads[bad].write_text("not a key")
+
+        @contextlib.contextmanager
+        def uploaded(_hass, file_id):
+            yield uploads[file_id]
+
+        file_upload.process_uploaded_file = uploaded
+        wrong = await options_flow.async_configure(menu["flow_id"], {**ids, "apns_key_file": bad})
+        assert wrong["errors"] == {"apns_key_file": "invalid_key"}, wrong
+        progress = await options_flow.async_configure(menu["flow_id"], {**ids, "apns_key_file": good})
         result = await advance(options_flow, menu["flow_id"], progress)
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done(wait_background_tasks=True)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -25,6 +26,7 @@ from homeassistant.exceptions import HomeAssistantError, TemplateError
 from homeassistant.helpers.event import (
     TrackTemplate,
     TrackTemplateResult,
+    async_call_later,
     async_track_point_in_utc_time,
     async_track_template_result,
     async_track_time_interval,
@@ -34,7 +36,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
-from .core import custom, presets
+from .core import custom, live_updates, presets
 from .core.engine import Engine
 
 LOG = logging.getLogger(__name__)
@@ -342,6 +344,10 @@ class CustomActivities:
         self._started = False
         self._closed = False
         self._unsub_started: CALLBACK_TYPE | None = None
+        self._test_ends: dict[str, CALLBACK_TYPE] = {}
+        # Presses on activities sent from an action, by request ID, so a retry fires the event once.
+        self._live_presses: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.device_listeners: list[Callable[[], None]] = []
 
     async def async_initialize(self, raw: Any, legacy_waste: dict[str, Any] | None = None) -> None:
         stored = await self._store.async_load()
@@ -430,6 +436,31 @@ class CustomActivities:
         return {"active": active, "content": rendered.content, "warnings": rendered.warnings,
                 "variables": runner.variables()}
 
+    async def test_run(self, ident: str) -> dict[str, Any]:
+        """Show a saved activity on its phones for two minutes with its current content."""
+        runner = self._runners.get(ident)
+        if runner is None:
+            raise custom.ContractError("not_found", "Save the activity, then try again.")
+        _active, rendered = runner.render()
+        now = dt_util.utcnow()
+        result = await custom.start_test(self.engine, runner.definition, rendered.content, now, custom.TEST_SECONDS)
+        await self.save()
+        key = result["key"]
+
+        @callback
+        def finish(_now: datetime) -> None:
+            self._test_ends.pop(key, None)
+            self.background(self._end_tests(key), f"home_live_activities test {ident}")
+
+        if previous := self._test_ends.pop(key, None):
+            previous()
+        self._test_ends[key] = async_call_later(self.hass, result["seconds"], finish)
+        return result
+
+    async def _end_tests(self, key: str | None = None) -> None:
+        await custom.end_tests(self.engine, dt_util.utcnow(), key)
+        await self.save()
+
     async def read_events(self, definition: dict[str, Any]) -> list[dict[str, Any]] | None:
         """Upcoming events from the definition's calendars. ``None`` when they cannot be read."""
         zone = ZoneInfo(self.hass.config.time_zone)
@@ -452,6 +483,8 @@ class CustomActivities:
         if record is None:
             return {"status": "closed"}
         ident = record["activity_key"].split(":")[1]
+        if ident == live_updates.TEMPLATE:
+            return self._press_live(user_id, record, button_id, request_id)
         runner = self._runners.get(ident)
         if runner is None:
             return {"status": "closed"}
@@ -464,6 +497,23 @@ class CustomActivities:
         elif not self.engine.shows(record, button_id):
             refusal = "unsupported"
         return await runner.press(record["activity_key"], button_id, request_id, user_id, refusal)
+
+    @callback
+    def _press_live(self, user_id: str, record: dict[str, Any], button_id: str, request_id: str) -> dict[str, Any]:
+        """Fire home_live_activities_action for a button of an activity sent from an action."""
+        if (earlier := self._live_presses.get(request_id)) is not None:
+            return earlier
+        if record["phase"] not in ("starting", "active"):
+            return {"status": "closed"}
+        data = live_updates.pressed(self.engine, record, button_id)
+        if data is None:
+            return {"status": "unsupported"}
+        self.hass.bus.async_fire(live_updates.EVENT, data, context=Context(user_id=user_id))
+        result = {"status": "done", "ended": False}
+        self._live_presses[request_id] = result
+        while len(self._live_presses) > 64:
+            self._live_presses.popitem(last=False)
+        return result
 
     async def restore(self, user_id: str, device_id: str, lifecycle_id: str) -> dict[str, Any]:
         record = self.engine.pressable(user_id, device_id, lifecycle_id)
@@ -499,6 +549,8 @@ class CustomActivities:
                 return
             self._started = True
             self._start_runners()
+        # A restart during a two-minute test leaves it open; end it now.
+        await self._end_tests()
 
     @callback
     def _start_runners(self) -> None:
@@ -511,6 +563,9 @@ class CustomActivities:
     async def async_stop(self) -> None:
         async with self._lock:
             self._closed = True
+            for cancel in self._test_ends.values():
+                cancel()
+            self._test_ends.clear()
             if self._unsub_started:
                 self._unsub_started()
                 self._unsub_started = None
@@ -525,6 +580,8 @@ class CustomActivities:
         """A phone registered or left: re-evaluate activities that target all phones."""
         for runner in self._runners.values():
             runner.schedule()
+        for listener in self.device_listeners:
+            listener()
 
     def _status(self, ident: str) -> dict[str, Any]:
         runner = self._runners.get(ident)

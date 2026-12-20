@@ -182,4 +182,38 @@ async def async_recover(hass: HomeAssistant, entry: ConfigEntry) -> str:
 @callback
 def async_mark_healthy(hass: HomeAssistant, outcome: str = "healthy") -> None:
     ir.async_delete_issue(hass, DOMAIN, ISSUE_UNAVAILABLE)
+    async_forget_status(hass)
     hass.data.setdefault(f"{DOMAIN}_provider_health", {})["state"] = outcome
+
+
+STATUS_TTL = 30.0
+
+
+async def async_provider_status(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    """Whether pushes reach Apple, for the dashboard. Checked at most every 30 seconds.
+
+    ``state`` is ``not_configured``, ``unreachable``, ``unauthorized``, ``test`` (the
+    provider records pushes and never contacts Apple) or ``apple``.
+    """
+    url, token = entry.options.get("provider_url"), entry.options.get("provider_token")
+    if not url or not token:
+        return {"state": "not_configured"}
+    cache = hass.data.setdefault(f"{DOMAIN}_provider_status", {})
+    now = hass.loop.time()
+    if cache.get("url") == url and now - cache.get("at", -STATUS_TTL) < STATUS_TTL:
+        return cache["status"]
+    health = await ProviderHttpClient(hass).health(url.rstrip("/"), token)
+    if health.state != "ok":
+        status = {"state": health.state}
+    else:
+        transport = health.body.get("transport")
+        status = {"state": "apple" if transport == "apns" else "test" if transport == "fixture" else "unknown",
+                  "environment": health.body.get("environment")}
+    cache.update(url=url, at=now, status=status)
+    return status
+
+
+@callback
+def async_forget_status(hass: HomeAssistant) -> None:
+    """Check the provider again on the next read, for example after its options changed."""
+    hass.data.pop(f"{DOMAIN}_provider_status", None)

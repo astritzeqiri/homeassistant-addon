@@ -475,3 +475,57 @@ class CapabilityTests(TestCase):
         self.assertTrue(core.engine.supports({"capabilities": caps}))
         with self.assertRaises(contract.ContractError):
             core.engine.capabilities("custom")
+
+
+class TestRunTests(TestCase):
+    """``Show on my phone``: a short start under its own key, apart from the activity's real run."""
+
+    def setUp(self):
+        self.engine, self.apns, self.clock = make()
+        self.runs = self.engine.data["custom"]["runs"]
+
+    def test_starts_on_the_activitys_phones_whatever_its_condition(self):
+        device = run(phone(self.engine))
+        defn = definition(enabled=False)
+        result = run(custom.start_test(self.engine, defn, content(), self.clock()))
+        self.assertTrue(custom.is_test_key(result["key"]))
+        self.assertTrue(result["key"].startswith("custom:washer:test-"))
+        self.assertEqual([phone_result["device_id"] for phone_result in result["devices"]], [device])
+        self.assertEqual([push["event"] for push in self.apns.pushes], ["start"])
+        self.assertEqual(self.runs, {}, "a test does not create or touch the activity's run")
+        record = self.engine.record(device, result["key"])
+        deadline = contract.parse_utc(record["deadline"], "deadline")
+        self.assertEqual((deadline - self.clock()).total_seconds(), custom.TEST_SECONDS)
+
+    def test_a_test_beside_a_real_run_leaves_the_run_alone(self):
+        device = run(phone(self.engine))
+        key = run(custom.reconcile(self.engine, definition(), self.runs, active=True, content=content(),
+                                   now=self.clock()))["run"]
+        self.clock.advance(seconds=5)
+        test = run(custom.start_test(self.engine, definition(), content(80), self.clock()))
+        run(custom.end_tests(self.engine, self.clock(), test["key"]))
+        self.assertIn(self.engine.record(device, key)["phase"], ("starting", "active"))
+        self.assertIn("washer", self.runs)
+        self.assertNotIn(self.engine.record(device, test["key"])["phase"], ("starting", "active"))
+
+    def test_end_tests_ends_every_open_test(self):
+        device = run(phone(self.engine))
+        first = run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        self.clock.advance(seconds=1)
+        second = run(custom.start_test(self.engine, definition(), content(60), self.clock()))
+        run(custom.end_tests(self.engine, self.clock()))
+        for key in (first["key"], second["key"]):
+            self.assertNotIn(self.engine.record(device, key)["phase"], ("starting", "active"))
+
+    def test_undrawable_content_or_no_phone_is_refused(self):
+        with self.assertRaises(contract.ContractError):
+            run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        run(phone(self.engine))
+        with self.assertRaises(contract.ContractError):
+            run(custom.start_test(self.engine, definition(), None, self.clock()))
+
+    def test_a_phone_that_cannot_show_it_is_reported_and_not_left_queued(self):
+        old = run(phone(self.engine, layout=1))
+        result = run(custom.start_test(self.engine, definition(devices=[old]), content(), self.clock()))
+        self.assertEqual(result["devices"], [{"device_id": old, "status": "not_supported_by_app"}])
+        self.assertEqual(self.engine.open_records("custom"), [])

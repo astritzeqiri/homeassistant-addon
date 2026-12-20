@@ -20,6 +20,7 @@ Sign in to Home Assistant as an administrator and open **Live Activities** in th
 4. Under **Dynamic Island**, choose what the compact and minimal views show. Without a choice they show the header symbol and the first timer, progress or status.
 5. Choose the phones, the timing and, for calendar-based activities, the calendars.
 6. Select **Render preview** to see the blocks with current entity values, and any warnings. The preview sends no push.
+7. After saving, select **Show on my phone** to put the activity on its phones for two minutes with its current content, whatever its condition says. The test uses its own run, so the activity's real run is not touched, and its buttons do nothing during the test. In test mode the provider records it and nothing reaches the phone.
 
 New definitions start disabled. Enabling and saving one whose condition already matches starts it at once. The **Advanced** section shows the whole definition as JSON, which you can edit or paste. Edits are saved in Home Assistant storage and applied without a restart. Disable an activity to end its current run, or delete it to remove it. YAML activities can be viewed and previewed here; edit those in `configuration.yaml` and use **Reload activities**. Each ID must be unique across both sources.
 
