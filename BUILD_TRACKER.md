@@ -7,7 +7,9 @@
 - **`notify.live_activities_<phone>`.** One notify action per registered phone, named like the Companion app's `notify.mobile_app_<phone>`, so Companion app Live Activity calls work by changing the action name. They translate to `send_notification` (`core/live_updates.from_notify`, `notify_actions.py`), and the names follow phone renames.
 - **More of the Companion app's fields.** Activities sent from an action take a subtitle, label and value rows, buttons in the actionable notification format (`action`, `title`, icon) and extra dashboard layout blocks. A button press fires the event with the action as written, such as `PAUSE_WASHER`. Bad extras are rejected.
 - [x] Local HA-free checks: 127 Home Assistant tests and 26 provider tests (7 skipped without aiohttp) passed on 2026-12-20.
-- [ ] Check the notify actions and a button press in a real Home Assistant and on a signed iPhone.
+- **Test Live Activity on the dashboard.** Each phone in **Manage phones** has a **Test Live Activity** button and shows its notify action. The test uses the Companion app's fields plus a subtitle, a row and a button, and ends itself after two minutes.
+- [x] Network-disabled HA Core 2026.11.0 container smoke test (`run_custom_smoke.py`) passed on 2026-12-20, with fixture APNs only and nothing sent to Apple. `notify.live_activities_new_iphone` started an activity with a subtitle, rows and a button. A press fired `home_live_activities_action` once with `PAUSE_WASHER`, a retry did not fire it again, and an unknown button was refused. `clear_notification` ended it. The dashboard test was refused for a non-admin, started with the expected blocks, and its end waited for the update token because the fixture phone never confirmed it. Renaming the phone renamed its action. The smoke test was fixed after the release: its old end expectation was wrong for an unconfirmed start, and the integration code was unchanged.
+- [ ] Check the notify actions, the dashboard test and a button press in a real Home Assistant and on a signed iPhone.
 
 ## Path to the first activity on a phone — released in 0.8.5
 

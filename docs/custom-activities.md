@@ -108,6 +108,32 @@ data:
 
 You can send a Live Activity from a script or automation without defining it on the dashboard. This works the same way as the Home Assistant Companion app's Live Activities: `send_notification` with `live_update: true` and a `tag` starts one. Sending again with the same tag updates it, and `message: clear_notification` with the tag ends it. The fields can sit in a nested `data:` mapping, so a Companion app `notify.mobile_app_*` payload can be pasted as is. Only the action name and `device_id` change. [Companion app Live Activities](https://companion.home-assistant.io/docs/notifications/live-activities)
 
+### Drop-in for the Companion app's notify actions
+
+Each phone also gets `notify.live_activities_<phone>`, named from the phone the way the Companion app names `notify.mobile_app_<phone>`. An automation that calls `notify.mobile_app_kitchen_iphone` works unchanged after renaming the action to `notify.live_activities_kitchen_iphone`. It keeps the same `message`, `title` and `data`. With `live_update: true` or `clear_notification` it starts, updates or ends a Live Activity. Anything else is an ordinary notification, using `subtitle`, `group`, `tag`, `url`, `push.sound: none` and `push.interruption-level: passive`. Other notification fields are dropped. `notify.live_activities` sends to every phone. The actions follow the phones: renaming a phone on the dashboard renames its action. Two phones with the same name get `_2`, `_3`. The dashboard's **Manage phones** list shows each phone's action, and **Test Live Activity** sends a two-minute test that uses these fields.
+
+```yaml
+action: notify.live_activities_kitchen_iphone   # was notify.mobile_app_kitchen_iphone
+data:
+  title: Washing Machine
+  message: Cycle started
+  data:
+    tag: washer_cycle
+    live_update: true
+    progress: 900
+    progress_max: 3600
+    notification_icon: mdi:washing-machine
+    # Extras the Companion app does not have:
+    subtitle: Utility room
+    rows:
+      Program: Cotton 40°
+      Spin: "1200"
+    actions:
+      - action: PAUSE_WASHER
+        title: Pause
+        icon: sfsymbols:pause.fill
+```
+
 ```yaml
 action: home_live_activities.send_notification
 data:
@@ -146,10 +172,14 @@ data:
 | `notification_icon_color`, `color` | The icon and accent colour: `#RRGGBB`, `#RGB` or a colour name. |
 | `progress_bar_color` | The bar colour. Defaults to the icon colour. |
 | `url` | Opened when the activity is tapped. |
+| `subtitle` | The header subtitle. Not in the Companion app. |
+| `rows` | Up to 6 label and value lines: a mapping of label to value, or a list of `label`, `value`, `icon`, `color`. Not in the Companion app. |
+| `actions` | Up to 3 buttons in the Companion app's actionable notification format: `action`, `title`, and optionally `icon` (`mdi:` or `sfsymbols:`) and `destructive: true`. `REPLY` is not supported. A press fires `home_live_activities_action` with `action` as written, `tag` and `device_id`. Use that event as the automation trigger in place of `mobile_app_notification_action`. |
+| `blocks` | Any [layout blocks](#blocks) except `buttons`, added after the generated ones. An activity shows at most 8 blocks in all. Not in the Companion app. |
 
 Each send replaces what the activity shows, apart from the kept title. Other Companion app and Android fields are accepted but have no effect, and the result lists them under `ignored`. They include `background_color`, `text_color`, `progress_bar_direction`, `relevance_score`, `silent`, `alert_once` and `sticky`. Updates already go out at low priority, as `silent` does in the Companion app. The result gives each phone's action (`start`, `update` or `end`) and its delivery status. `clear_notification` for a tag with nothing running reports `not_running` and sends nothing.
 
-A phone that cannot show Live Activities is skipped. Its start is not kept for later. This happens when Live Activities are off or the app is too old. A start that waits for the phone's push-to-start token is kept until the token arrives, and is not counted as sent. Activities started this way have no buttons and are not listed on the dashboard. **Show again** in the app cannot restore them. Apple's 8-hour limit and push budget still apply. The ID `live_update` is reserved for these activities.
+A phone that cannot show Live Activities is skipped. Its start is not kept for later. This happens when Live Activities are off or the app is too old. A start that waits for the phone's push-to-start token is kept until the token arrives, and is not counted as sent. Activities started this way are not listed on the dashboard, and their buttons only fire the event. **Show again** in the app cannot restore them. Apple's 8-hour limit and push budget still apply. The ID `live_update` is reserved for these activities.
 
 The iPhone app asks for notification permission and uploads its device token after registration. Older app builds show **App update needed** until they are updated.
 

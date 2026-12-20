@@ -400,9 +400,12 @@ async def test_core(config_path: Path):
                 "header", "text", "progress", "timer", "rows", "buttons"], test_view
             refused = await stranger("dashboard/test_live_activity", device_id=new["device_id"])
             assert not refused["success"], "admins only"
-            await hass.services.async_call("notify", "live_activities_new_iphone", {
-                "message": "clear_notification", "data": {"tag": "home-live-activities-test"}}, blocking=True)
-            await wait_for(events, before_live + 7)
+            # The phone has not confirmed the test yet, so the end waits for its update token: no push now.
+            cleared_test = await hass.services.async_call(DOMAIN, "send_notification", {
+                "device_id": "New iPhone", "message": "clear_notification", "tag": "home-live-activities-test"},
+                blocking=True, return_response=True)
+            assert cleared_test["devices"][0]["action"] == "end", cleared_test
+            assert cleared_test["devices"][0]["status"] == "awaiting_update_token", cleared_test
             renamed = await admin_socket("dashboard/rename_device", device_id=new["device_id"], name="Laundry phone")
             assert renamed["success"], renamed
             assert hass.services.has_service("notify", "live_activities_laundry_phone")

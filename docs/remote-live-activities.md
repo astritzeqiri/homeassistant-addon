@@ -52,9 +52,9 @@ To roll back, disable the activities or remove the phone (which ends its activit
 
 | Existing concept | New implementation |
 | --- | --- |
-| `notify.mobile_app_<device>` | Registered `device_id`, or `home_live_activities.send_notification` for ordinary alerts |
+| `notify.mobile_app_<device>` | `notify.live_activities_<device>`, the same call renamed; or a registered `device_id` |
 | Stable `tag` | Scoped `activity_key` |
-| `live_update: true` | `home_live_activities.start` or `.update` |
+| `live_update: true` | The same field on `notify.live_activities_<device>` or `send_notification`; or `home_live_activities.start` / `.update` |
 | `clear_notification` | `home_live_activities.end` with `dismissal` |
 | Per-feature toggle | Activity `enabled` |
 | Recipient selector | Activity `devices` |
