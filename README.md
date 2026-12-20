@@ -51,7 +51,11 @@ Desktop captures of the actual integration running in a local **Home Assistant C
 
 ### Make it your own
 
-![Desktop Home Assistant editor with a sample waste collection activity](docs/images/waste-collection.png)
+![Desktop Home Assistant editor with a sample waste collection activity, colour swatches and the bin pictures in the preview](docs/images/waste-collection.png)
+
+### Arrange it visually
+
+![Desktop Home Assistant visual designer with the waste collection layout, bin artwork choices and colour picker](docs/images/visual-designer.png)
 
 ### Manage your phones
 
