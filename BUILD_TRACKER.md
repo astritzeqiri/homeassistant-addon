@@ -1,5 +1,13 @@
 # Home Assistant Live Activities build tracker
 
+## Configured activity links open the Home Assistant app
+
+- Live Activity taps resolve the existing configured `url` against the sending installation, then open Home Assistant pages with `homeassistant://navigate/...`, following the 3D Rooms iOS viewer's device-info handoff. Paths, encoded query parameters and fragments are preserved; absolute links on either saved endpoint are recognized. Companion uses its own signed-in server selection. If Companion cannot open, the original HTTPS URL is the browser fallback. Explicit Companion links and external HTTPS links keep their destinations; missing links retain their existing behavior. Notification taps share this routing.
+- Regenerated the Xcode project with XcodeGen after adding the navigation resolver and its fixture tests.
+- [x] Xcode 27.2 / iOS 27.2 QA Simulator: app and widget compiled; all 33 Swift tests passed, including four navigation tests covering encoded dashboard links, device-info links on both endpoints, explicit Companion/external links and absent/unsupported links. `git diff --check` passed. The initial named iOS 26.5 destination was unavailable to Xcode; the explicit QA simulator destination succeeded.
+- User approved a new TestFlight build: bumped to **1.0 (13)**. Signed Release archive and upload are pending.
+- [ ] Signed-iPhone check: tap the configured activity on the Lock Screen and Dynamic Island, confirm the destination in Companion, and check browser fallback without Companion. No live HA changes or real pushes were performed.
+
 ## Phone preview live and demo data — integration 0.8.7
 
 - Added Live data / Demo data controls beside the demo phone. Live data keeps the existing server render. Demo data fills the configured layout with illustrative active values, shows template-controlled sections, provides calendar tiles, timers and progress, and follows draft edits. Explicitly hidden blocks stay hidden; fully template-generated layouts receive a clearly labelled generic sample. Templates are not evaluated, so conditional alternatives can appear together.

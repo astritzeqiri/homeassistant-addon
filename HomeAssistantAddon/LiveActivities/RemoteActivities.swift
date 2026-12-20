@@ -131,7 +131,7 @@ final class RemoteActivities {
     private(set) var hasPushToStartToken = false
     private(set) var notificationsAllowed = false
     private(set) var hasNotificationToken = false
-    private(set) var pendingDestination: URL?
+    private(set) var pendingDestination: HANavigation?
     private(set) var summaries: [UUID: RemoteDeviceSummary] = [:]
     private(set) var failures: [UUID: String] = [:]
     private(set) var busy: Set<UUID> = []
@@ -268,17 +268,14 @@ final class RemoteActivities {
         return matches.count == 1 ? matches.first : nil
     }
 
-    /// The page an activity asks to open: a path on the Home Assistant that sent it,
-    /// or an https:// or homeassistant:// link. Anything else opens nothing.
-    func destination(installation: String?, link: String?) -> URL? {
-        guard let link, link.count <= 200 else { return nil }
-        if link.hasPrefix("/"), !link.hasPrefix("//"),
-           let profile = installation.flatMap(profile(forInstallation:)),
-           let origin = profile.orderedEndpoints.first(where: { !$0.needsSignIn })?.origin ?? profile.orderedEndpoints.first?.origin {
-            return URL(string: origin.title + link)
-        }
-        guard let url = URL(string: link), let scheme = url.scheme?.lowercased() else { return nil }
-        return scheme == "https" || scheme == "homeassistant" ? url : nil
+    /// Resolve the configured page using the sending installation, then hand HA pages to Companion.
+    func destination(installation: String?, link: String?) -> HANavigation? {
+        let endpoints = installation.flatMap(profile(forInstallation:))?.orderedEndpoints ?? []
+        let preferred = endpoints.first(where: { !$0.needsSignIn }) ?? endpoints.first
+        let origins = preferred.map { selected in
+            [selected.origin] + endpoints.filter { $0.id != selected.id }.map(\.origin)
+        } ?? []
+        return HANavigation(link: link, origins: origins)
     }
 
     func setNotificationToken(_ token: String?) async {

@@ -36,7 +36,7 @@ struct HomeAssistantAddonApp: App {
             .onChange(of: remote.pendingDestination) { _, url in
                 guard let url else { return }
                 tab = .servers
-                openURL(url)
+                openDestination(url)
                 remote.clearPendingDestination()
             }
             .onOpenURL { url in
@@ -48,7 +48,7 @@ struct HomeAssistantAddonApp: App {
                     Task {
                         await home.reload()
                         if let destination = remote.destination(installation: installation, link: link) {
-                            openURL(destination)
+                            openDestination(destination)
                         }
                     }
                     return
@@ -56,6 +56,14 @@ struct HomeAssistantAddonApp: App {
                 guard url.scheme == "home-live-demo", url.host == "activity" else { return }
                 demoRoute = DemoRoute(url: url)
                 tab = .demo
+            }
+        }
+    }
+
+    private func openDestination(_ destination: HANavigation) {
+        openURL(destination.url) { opened in
+            if !opened, let fallback = destination.fallbackURL {
+                openURL(fallback)
             }
         }
     }
