@@ -8,6 +8,7 @@ import probatio
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.loader import async_get_integration
 
 from .core import contract, custom, notifications, presets, view
 from .core.engine import supports
@@ -28,10 +29,12 @@ async def async_setup(hass: HomeAssistant) -> None:
 
 
 async def async_register(hass: HomeAssistant) -> None:
+    # A new address per release, so browsers fetch the updated dashboard instead of a cached one.
+    version = (await async_get_integration(hass, DOMAIN)).version
     await panel_custom.async_register_panel(
         hass, frontend_url_path=PANEL, webcomponent_name=PANEL,
         sidebar_title="Live Activities", sidebar_icon="mdi:cellphone-screenshot",
-        module_url=MODULE, require_admin=True,
+        module_url=f"{MODULE}?v={version}", require_admin=True,
     )
 
 

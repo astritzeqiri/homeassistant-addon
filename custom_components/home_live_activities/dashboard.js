@@ -85,6 +85,19 @@ function sfIcon(name) {
   return icon(sfIcons[name] || sfIcons[String(name).replace(/\.fill$/, "")] || "shape-outline");
 }
 
+// Fields that can name an entity: an entity ID, "@entity", a template or JSON that mentions some.
+const entityFields = [
+  "#editor input[data-path]:not([type=checkbox]):not([type=number]):not([data-path=name]):not([data-path=id])",
+  "#editor textarea[data-path]", "#editor textarea[data-json]", "#trigger-entity", "#preset-form input[list]",
+].join(", ");
+const entityMention = /\b[a-z0-9_]+\.[a-z0-9_]+\b/g;
+
+// The entity a field's whole value names, or "".
+function wholeEntity(value) {
+  const text = String(value ?? "").trim().replace(/^@/, "");
+  return entityPattern.test(text) ? text : "";
+}
+
 function option(value, text, selected) {
   return `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(text)}</option>`;
 }
@@ -275,6 +288,72 @@ class HomeLiveActivities extends HTMLElement {
       }));
     }
     this.shadowRoot.querySelectorAll("datalist[data-domain]").forEach((list) => this.fillDomain(list));
+    this.linkEntities();
+    if (this.draft) this.shadowRoot.querySelectorAll("[data-summary]").forEach((node) => { node.innerHTML = this.summaryHtml(node.dataset.summary); });
+  }
+
+  // Entities -----------------------------------------------------------------
+
+  knownEntity(entity) {
+    return Boolean(entity && (this._hass?.states?.[entity] || this.entities.includes(entity)));
+  }
+
+  entityName(entity) {
+    return this._hass?.states?.[entity]?.attributes?.friendly_name || entity;
+  }
+
+  entityLink(entity, className = "entity-chip") {
+    const name = this.entityName(entity);
+    return `<button type="button" class="${className}" data-entity="${esc(entity)}" title="Open ${esc(name)}"
+      aria-label="Open ${esc(name)} (${esc(entity)})">${className === "entity-chip" ? icon("open-in-new") : ""}<span>${esc(entity)}</span></button>`;
+  }
+
+  // Opens Home Assistant's own entity dialog, as a card in a dashboard does.
+  openEntity(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId } }));
+  }
+
+  // Gives every field that names an entity a button that opens it.
+  linkEntities() {
+    this.shadowRoot.querySelectorAll(entityFields).forEach((input) => {
+      if (!input.parentElement.classList.contains("entity-field")) {
+        const wrap = document.createElement("span");
+        wrap.className = "entity-field";
+        input.replaceWith(wrap);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "entity-open";
+        button.hidden = true;
+        button.innerHTML = icon("open-in-new");
+        const refs = document.createElement("span");
+        refs.className = "entity-refs";
+        refs.hidden = true;
+        wrap.append(input, button);
+        (wrap.parentElement.closest(".with-dot") || wrap).after(refs);
+      }
+      this.syncEntity(input);
+    });
+  }
+
+  // A whole-value entity gets a button in the field; entities a template or JSON mentions are listed below it.
+  syncEntity(input) {
+    const wrap = input.closest(".entity-field");
+    const button = wrap?.querySelector(":scope > .entity-open");
+    const refs = (wrap?.closest(".with-dot") || wrap)?.nextElementSibling;
+    if (!button || !refs?.classList.contains("entity-refs")) return;
+    const whole = wholeEntity(input.value);
+    const linked = this.knownEntity(whole) ? whole : "";
+    button.hidden = !linked;
+    wrap.classList.toggle("linked", Boolean(linked));
+    if (linked) {
+      const name = this.entityName(linked);
+      button.dataset.entity = linked;
+      button.title = `Open ${name}`;
+      button.setAttribute("aria-label", `Open ${name} (${linked})`);
+    }
+    const mentioned = whole ? [] : [...new Set(input.value.match(entityMention) || [])].filter((entity) => this.knownEntity(entity)).slice(0, 8);
+    refs.hidden = !mentioned.length;
+    refs.innerHTML = mentioned.map((entity) => this.entityLink(entity)).join("");
   }
 
   fillDomain(list) {
@@ -442,6 +521,7 @@ class HomeLiveActivities extends HTMLElement {
           <button type="button" class="secondary" data-back>Back</button></div>
       </form>`;
     this.shadowRoot.querySelectorAll("datalist[data-domain]").forEach((list) => this.fillDomain(list));
+    this.linkEntities();
   }
 
   async buildPreset() {
@@ -537,9 +617,17 @@ class HomeLiveActivities extends HTMLElement {
   card(key, symbol, title, body, open) {
     return `<details class="card" data-key="${key}" ${open ? "open" : ""}>
       <summary><span class="card-icon">${icon(symbol)}</span>
-        <span class="card-title"><strong>${title}</strong><small data-summary="${key}">${esc(this.summary(key))}</small></span>
+        <span class="card-title"><strong>${title}</strong><small data-summary="${key}">${this.summaryHtml(key)}</small></span>
         <span class="chevron">${icon("chevron-down")}</span></summary>
       <div class="card-body">${body}</div></details>`;
+  }
+
+  // The summary line, with a known entity drawn as a link that opens it.
+  summaryHtml(key) {
+    const match = key === "trigger" && triggerPattern.exec(typeof this.draft.active === "string" ? this.draft.active : "");
+    const entity = match && JSON.parse(match[1]);
+    if (!entity || !this.knownEntity(entity)) return esc(this.summary(key));
+    return `While ${this.entityLink(entity, "entity-inline")} is ${esc(JSON.parse(match[2]))}`;
   }
 
   summary(key) {
@@ -658,6 +746,7 @@ class HomeLiveActivities extends HTMLElement {
       </details>`;
     this.forceOpen.clear();
     this.shadowRoot.querySelectorAll("datalist[data-domain]").forEach((list) => this.fillDomain(list));
+    this.linkEntities();
   }
 
   // One line that says what a block shows, for its closed card.
@@ -1177,8 +1266,9 @@ class HomeLiveActivities extends HTMLElement {
     const button = event.target.closest("button");
     if (!button) return;
     // Buttons on a closed block card act without opening or closing it.
-    if (button.closest("summary") && button.dataset.action) event.preventDefault?.();
+    if (button.closest("summary") && (button.dataset.action || button.dataset.entity)) event.preventDefault?.();
     const { id, dataset } = button;
+    if (dataset.entity) return void this.openEntity(dataset.entity);
     if (id === "menu") {
       this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
       return;
@@ -1287,6 +1377,7 @@ class HomeLiveActivities extends HTMLElement {
 
   onInput(event) {
     const target = event.target;
+    if (target.closest?.(".entity-field")) this.syncEntity(target);
     if (!this.form?.contains(target) || this.readonly || target.id === "json") return;
     if (target.id === "trigger-entity" || target.id === "trigger-state") return void this.readTrigger();
     if (target.dataset.json) {
@@ -1351,7 +1442,7 @@ class HomeLiveActivities extends HTMLElement {
     this.dirty = true;
     this.previewVersion++;
     this.updateSaveState();
-    this.shadowRoot.querySelectorAll("[data-summary]").forEach((node) => { node.textContent = this.summary(node.dataset.summary); });
+    this.shadowRoot.querySelectorAll("[data-summary]").forEach((node) => { node.innerHTML = this.summaryHtml(node.dataset.summary); });
     const message = this.find("preview-message");
     if (message) {
       message.textContent = "Updating preview…";
@@ -1592,6 +1683,30 @@ const styles = `
   .check input { accent-color: var(--accent); width: 18px; height: 18px; }
   .inline-field { flex-direction: row; align-items: center; gap: 10px; }
   .inline-field input { width: 90px !important; }
+  .entity-field { position: relative; display: block; min-width: 0; }
+  .entity-field.linked > input { padding-right: 48px !important; }
+  .entity-field.linked > textarea { padding-right: 48px !important; }
+  .entity-open {
+    position: absolute; right: 4px; top: 50%; width: 36px; height: 36px; margin-top: -18px; display: grid; place-items: center;
+    border-radius: 9px; background: transparent; color: var(--accent);
+  }
+  .entity-field > textarea + .entity-open { top: 4px; margin-top: 0; }
+  .entity-open:hover { background: var(--tint); }
+  .entity-open ha-icon, .entity-chip ha-icon { --mdc-icon-size: 17px; }
+  .entity-refs { display: flex; flex-wrap: wrap; gap: 6px; font-weight: 400; }
+  .entity-refs[hidden] { display: none; }
+  .entity-chip {
+    display: inline-flex; align-items: center; gap: 5px; min-height: 32px; max-width: 100%; padding: 4px 10px; border-radius: 999px;
+    background: var(--tint); color: var(--accent); font-size: 12.5px;
+    font-family: var(--code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+  .entity-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entity-chip:hover { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+  .entity-inline {
+    background: none; padding: 0; color: var(--accent); font-size: inherit; text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 2px;
+  }
+  .entity-inline:hover { text-decoration-color: var(--accent); }
   .with-dot { position: relative; display: block; }
   .with-dot input { padding-left: 38px !important; }
   .dot {
