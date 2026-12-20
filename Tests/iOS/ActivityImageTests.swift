@@ -188,4 +188,19 @@ struct ActivityImageTests {
             }
         }
     }
+
+    @Test func wasteBinsKeepLargePicturesWhenTextMustTighten() throws {
+        // Header, four bins, caption and a button: Compact does not fit, so the first fitting
+        // layout must be tight text with 28 pt pictures, not the 14 pt last resort.
+        let card = ActivityCard(view: DemoSample.waste.view())
+        for width in [358.0, 371.0, 408.0] {
+            let heights = try ActivityCard.layouts.map { layout in
+                try #require(ImageRenderer(content: card.content(density: layout.density, roomyArt: layout.roomyArt)
+                    .padding(14).frame(width: width)).uiImage).size.height
+            }
+            let chosen = try #require(heights.firstIndex { $0 <= 160.5 }, "No layout fits at \(width) pt: \(heights)")
+            #expect(chosen < 3, "Waste card fell back to 14 pt pictures at \(width) pt: \(heights)")
+            #expect(heights[2] > heights[3], "Roomy pictures should be taller than the last resort: \(heights)")
+        }
+    }
 }

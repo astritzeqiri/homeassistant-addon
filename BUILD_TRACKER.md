@@ -1,5 +1,11 @@
 # Home Assistant Live Activities build tracker
 
+## Larger bin pictures in tight layouts — 2026-12-20 (unreleased)
+
+- **Problem.** The waste card (header, four bins, caption, Bins are out) does not fit the Compact layout, so it fell to Tight, which draws tile pictures 14 pt tall although the card then used only about 124 of 160 pt. The user reported the bins as tiny in the dashboard preview and on the phone.
+- **Change.** The phone and the dashboard preview now try four layouts in order: Comfortable, Compact, Tight with 28 pt tile pictures, and Tightest (Tight with 14 pt pictures, the previous last resort). Layouts without tile pictures render the last two identically. `ActivityCard.layouts` in `Shared/ActivityPresentation.swift` and `previewLayouts` in `dashboard.js` hold the same sequence; the preview's status names the fourth "Tightest". The server policy (`densities: 3` text densities) and the contract are unchanged.
+- **Verified.** `HomeAssistantAddon` scheme on the iPhone 17 Pro simulator: 39 Swift tests passed, including new `wasteBinsKeepLargePicturesWhenTextMustTighten` (the waste demo picks 28 pt pictures at 358, 371 and 408 pt) and the existing natural-height and fewer-bins tests. The rendered 4-bin Lock Screen card is 136 pt tall with 28 pt bins. Dashboard: all Node tests (the preview test now checks the layout sequence and both picture sizes against Swift) and the reliability, layout, builder and designer browser checks passed; the preview shows the larger bins. `python3 -m unittest discover -s Tests/homeassistant` passed. Not yet checked on a signed iPhone. Needs a new TestFlight build to reach phones and an integration release for the dashboard preview.
+
 ## Integration 0.8.11 release — 2026-12-20
 
 - **Edit history dialog.** Undo/Redo gained a History button (standard editor and designer). It opens a dialog listing the unsaved draft edits newest first, each described ("Changed Name", "Added Progress block", "Reordered blocks", "Edited JSON" …) with the new value when short and its time; the current point and undone edits are marked. Choosing an entry shows a confirmation ("Go back to … This undoes N later edits" or "Redo N edits …") and only Confirm changes the draft; later edits stay redoable until a new edit. Saves and phone tests are not undone.

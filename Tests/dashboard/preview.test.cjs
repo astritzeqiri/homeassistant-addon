@@ -74,6 +74,13 @@ test('preview presentation budget matches the integration and native card insets
   for (const key of ['max_height', 'lock_padding', 'expanded_insets', 'densities']) {
     assert.match(python, new RegExp(`"${key}": ${policy[key]}\\b`));
   }
+  // The phone and the preview try the same layouts, with the same tight tile-picture sizes.
+  const layouts = vm.runInContext('previewLayouts', context).map(([density, roomy]) => `(${density}, ${roomy})`).join(', ');
+  assert.match(swift, new RegExp(`static let layouts: \\[\\(density: Int, roomyArt: Bool\\)\\] = \\[${layouts.replace(/[()]/g, '\\$&')}\\]`));
+  assert.match(swift, /density == 1 \? \(expanded \? 30 : 34\) : roomyArt \? 28 : 14/);
+  const js = fs.readFileSync('custom_components/home_live_activities/dashboard.js', 'utf8');
+  assert.match(js, /\.pv-content\[data-density="2"\] \.pv-image \{ height: 14px; \}/);
+  assert.match(js, /\.pv-content\[data-density="2"\]\.pv-roomy-art \.pv-image \{ height: 28px; \}/);
   assert.match(swift, new RegExp(`FirstFitLayout\\(limit: expanded \\? ${policy.max_height - policy.expanded_insets} : ${policy.max_height - 2 * policy.lock_padding}\\)`));
 });
 test('compact preview keeps progress, countdown and final actions without mutating server content', () => {

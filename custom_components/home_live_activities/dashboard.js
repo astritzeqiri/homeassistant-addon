@@ -113,6 +113,9 @@ const swatches = {
 };
 // Fallback for older integrations and demo data. Kept in sync with core.view.PRESENTATION.
 const presentationPolicy = Object.freeze({ max_height: 160, lock_padding: 14, expanded_insets: 35, max_blocks: 8, densities: 3 });
+// Layouts tried in order, as ActivityCard.layouts on the phone: tight text tries 28 pt tile pictures before 14 pt ones.
+const previewLayouts = Object.freeze([[0, false], [1, false], [2, true], [2, false]]);
+const layoutNames = ["Comfortable", "Compact", "Tight", "Tightest"];
 const blockNames = {
   header: "Header", text: "Text", progress: "Progress", timer: "Timer", rows: "Detail rows",
   tiles: "Tiles", buttons: "Buttons", columns: "Columns", divider: "Divider",
@@ -2065,7 +2068,7 @@ class HomeLiveActivities extends HTMLElement {
     status.classList.toggle("error", overflow);
     status.textContent = overflow
       ? `Too much content: about ${Math.ceil(height + padding)} / ${policy.max_height} pt, even at the tightest layout. Shorten text or remove rows/blocks; the phone may clip this content.`
-      : `${["Comfortable", "Compact", "Tight"][chosen]} layout · about ${Math.min(policy.max_height, Math.ceil(height + padding))} / ${policy.max_height} pt${chosen ? " · Secondary subtitles hidden" : ""}`;
+      : `${layoutNames[chosen]} layout · about ${Math.min(policy.max_height, Math.ceil(height + padding))} / ${policy.max_height} pt${chosen ? " · Secondary subtitles hidden" : ""}`;
     const meter = this.find("designer-budget");
     if (meter) { meter.max = policy.max_height; meter.value = Math.min(height + padding, policy.max_height); meter.classList.toggle("over-budget", overflow); }
     card.dataset.density = chosen;
@@ -2093,8 +2096,8 @@ class HomeLiveActivities extends HTMLElement {
           <strong>${esc(new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, ""))}</strong>
         </div>
         <div class="phone-screen">
-          <div class="live-card">${Array.from({ length: this.previewPolicy.densities }, (_, density) =>
-            `<div class="pv-content" data-density="${density}" ${density ? "hidden" : ""}>${blocks.length ? this.previewBlocks(blocks, accent, density)
+          <div class="live-card">${previewLayouts.filter(([density]) => density < this.previewPolicy.densities).map(([density, roomy], index) =>
+            `<div class="pv-content${roomy ? " pv-roomy-art" : ""}" data-density="${density}" ${index ? "hidden" : ""}>${blocks.length ? this.previewBlocks(blocks, accent, density)
               : '<p class="pv-muted">Render the preview to see your activity.</p>'}</div>`).join("")}</div>
           ${content?.url ? `<div class="pv-muted pv-url">${icon("gesture-tap")} Opens ${esc(content.url)}</div>` : ""}
         </div>
@@ -3493,6 +3496,7 @@ const styles = `
   .pv-content[data-density="2"] .pv-button { padding-block: 4px; font-size: calc(11px * var(--pv-scale)); }
   .pv-content[data-density="1"] .pv-image { height: 34px; }
   .pv-content[data-density="2"] .pv-image { height: 14px; }
+  .pv-content[data-density="2"].pv-roomy-art .pv-image { height: 28px; }
   .pv-content[data-density="1"] .pv-tile { padding: 5px 6px; gap: 2px; }
   .pv-content[data-density="2"] .pv-tile { padding: 2px 3px; gap: 2px; }
   .pv-content[data-density="1"] .pv-tile-copy strong, .pv-content[data-density="2"] .pv-tile-copy strong { -webkit-line-clamp: 1; min-height: 0; }

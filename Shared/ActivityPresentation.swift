@@ -168,8 +168,9 @@ struct ActivityCard: View {
         // Every layout must respect iOS's 160 pt limit, including activities without tiles.
         // The Lock Screen wrapper adds 14 pt per side; the Island has its own insets.
         FirstFitLayout(limit: expanded ? 125 : 132) {
-            ForEach(0..<3) { density in
-                content(density: density)
+            // Tight text tries larger tile pictures before the last-resort layout shrinks them.
+            ForEach(Array(Self.layouts.enumerated()), id: \.offset) { _, layout in
+                content(density: layout.density, roomyArt: layout.roomyArt)
                     .frame(minWidth: 0, minHeight: 0, alignment: .topLeading)
                     .clipped()
             }
@@ -180,9 +181,13 @@ struct ActivityCard: View {
         .environment(\.activityImageInstallation, installationID)
     }
 
-    func content(density: Int) -> some View {
+    /// The layouts tried in order; the dashboard preview uses the same sequence.
+    static let layouts: [(density: Int, roomyArt: Bool)] = [(0, false), (1, false), (2, true), (2, false)]
+
+    func content(density: Int, roomyArt: Bool = false) -> some View {
         ActivityCardContent(view: view, stale: stale, lifecycleID: lifecycleID, pressed: pressed,
                             feedback: feedback, expanded: expanded, density: density)
+            .environment(\.activityRoomyArt, roomyArt)
     }
 }
 
@@ -272,6 +277,10 @@ private struct ActivityExpandedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ActivityRoomyArtKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private extension EnvironmentValues {
     var activityExpanded: Bool {
         get { self[ActivityExpandedKey.self] }
@@ -281,6 +290,12 @@ private extension EnvironmentValues {
     var activityDensity: Int {
         get { self[ActivityDensityKey.self] }
         set { self[ActivityDensityKey.self] = newValue }
+    }
+
+    /// Tight layout with 28 pt tile pictures instead of 14 pt.
+    var activityRoomyArt: Bool {
+        get { self[ActivityRoomyArtKey.self] }
+        set { self[ActivityRoomyArtKey.self] = newValue }
     }
 }
 
@@ -498,8 +513,9 @@ private struct TilesView: View {
     @Environment(\.activityDensity) private var density
 
     @Environment(\.activityExpanded) private var expanded
+    @Environment(\.activityRoomyArt) private var roomyArt
 
-    private var imageHeight: CGFloat { density == 0 ? 44 : density == 1 ? (expanded ? 30 : 34) : 14 }
+    private var imageHeight: CGFloat { density == 0 ? 44 : density == 1 ? (expanded ? 30 : 34) : roomyArt ? 28 : 14 }
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
