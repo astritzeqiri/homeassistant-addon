@@ -1,5 +1,10 @@
 # Home Assistant Live Activities build tracker
 
+## Integration 0.8.9 and TestFlight 1.0 (15) release — 2026-12-20
+
+- User authorized both releases. Bumped the integration manifest to 0.8.9 and the app build to 15 in project.yml; regenerated the Xcode project. Ships the push-to-start budget fix and the designer follow-up below.
+- Published GitHub release [v0.8.9](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.9) from 86cac7d after pushing main and the matching annotated tag. Signed Release archive build/HomeAssistantAddon-15.xcarchive succeeded; xcodebuild export with destination upload reported **Upload succeeded** and **EXPORT SUCCEEDED**. TestFlight processing and phone installation are unchecked. The household Home Assistant was not updated or restarted in this step.
+
 ## Unconfirmed starts and the push-to-start budget — 2026-12-20
 
 - **Diagnosis.** After 0.8.8 and build 14 were installed, the household iPhone showed no Live Activity and Show again did not help, although Home Assistant and the provider logged no errors and APNs answered HTTP 200. Starts stayed at `awaiting_update_token`. The iPhone's syslog and a log archive showed "Push-to-start budget exceeded … not starting activity": a burst of repeated dashboard Test and app Show again starts had used up iOS's remote-start budget, so iOS dropped further starts that Apple had accepted. A single Show again at 20:55:26, after a pause, started the activity, and the user confirmed it was visible. Two causes: every dashboard Test of an activity uses a new key, so each tap is a new push-to-start; and Show again reported a start that never appeared as a dismissal, which let Home Assistant send another start on each tap.
