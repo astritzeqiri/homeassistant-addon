@@ -5,7 +5,9 @@
 - Added Live data / Demo data controls beside the demo phone. Live data keeps the existing server render. Demo data fills the configured layout with illustrative active values, shows template-controlled sections, provides calendar tiles, timers and progress, and follows draft edits. Explicitly hidden blocks stay hidden; fully template-generated layouts receive a clearly labelled generic sample. Templates are not evaluated, so conditional alternatives can appear together.
 - Sample data stays in the browser and does not change the draft, HA entities or dispatch payloads. In demo mode the real-phone test is labelled **Show live data on my phone**. Late live responses cannot overwrite a newer demo preview.
 - [x] Host macOS / Python 3.10: 127 Home Assistant tests passed; 26 provider tests ran with 7 skipped without aiohttp. Node frontend checks cover data population, template-generated calendars, nested blocks, progress normalization, draft immutability and late-response handling; JavaScript syntax and diff checks passed. Browser fixture checked switching between idle live irrigation and a populated active demo, including countdown, zone, flow and buttons. The fixture lacks HA's icon component; visual checks cover layout and text.
-- [ ] Publish 0.8.7 and update the household integration, as requested by the user. No app or widget files changed, so no TestFlight build is needed.
+- [x] Published integration release [`v0.8.7`](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.7) from `0fdee4e`, with the manifest, annotated tag and published GitHub release matching. With explicit user approval, refreshed the household Marketplace repository and installed `v0.8.7`; Home Assistant accepted the restart request.
+- [x] After the household restart, Home Assistant reports the integration `loaded` and its manifest version `0.8.7`. The new modes were checked in an isolated browser fixture; a household frontend visual check remains open. No app or widget files changed, so no TestFlight build is needed.
+- [ ] Household frontend visual check after refreshing the Live Activities page.
 
 ## Activity definition actions — integration 0.8.6
 
