@@ -1,10 +1,11 @@
 # Home Assistant Live Activities build tracker
 
-## Larger bin pictures in tight layouts — 2026-12-20 (unreleased)
+## Larger bin pictures in tight layouts — 2026-12-20 (TestFlight build 16)
 
 - **Problem.** The waste card (header, four bins, caption, Bins are out) does not fit the Compact layout, so it fell to Tight, which draws tile pictures 14 pt tall although the card then used only about 124 of 160 pt. The user reported the bins as tiny in the dashboard preview and on the phone.
 - **Change.** The phone and the dashboard preview now try four layouts in order: Comfortable, Compact, Tight with 28 pt tile pictures, and Tightest (Tight with 14 pt pictures, the previous last resort). Layouts without tile pictures render the last two identically. `ActivityCard.layouts` in `Shared/ActivityPresentation.swift` and `previewLayouts` in `dashboard.js` hold the same sequence; the preview's status names the fourth "Tightest". The server policy (`densities: 3` text densities) and the contract are unchanged.
 - **Verified.** `HomeAssistantAddon` scheme on the iPhone 17 Pro simulator: 39 Swift tests passed, including new `wasteBinsKeepLargePicturesWhenTextMustTighten` (the waste demo picks 28 pt pictures at 358, 371 and 408 pt) and the existing natural-height and fewer-bins tests. The rendered 4-bin Lock Screen card is 136 pt tall with 28 pt bins. Dashboard: all Node tests (the preview test now checks the layout sequence and both picture sizes against Swift) and the reliability, layout, builder and designer browser checks passed; the preview shows the larger bins. `python3 -m unittest discover -s Tests/homeassistant` passed. Not yet checked on a signed iPhone. Needs a new TestFlight build to reach phones and an integration release for the dashboard preview.
+- **TestFlight 1.0 (16).** User approved. Bumped `CURRENT_PROJECT_VERSION` to 16, regenerated the project and committed 51a4be7. The Release archive `build/HomeAssistantAddon-16.xcarchive` (build 16) succeeded; `xcodebuild -exportArchive` with destination upload reported **Upload succeeded** and **EXPORT SUCCEEDED**, and Apple reports the package is processing. TestFlight availability and installation on the phone are not yet checked. The dashboard preview change ships with the next integration release, which has not been made.
 
 ## Integration 0.8.11 release — 2026-12-20
 
