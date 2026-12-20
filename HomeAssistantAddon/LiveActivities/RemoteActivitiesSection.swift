@@ -30,32 +30,14 @@ struct RemoteActivitiesSection: View {
 
     // MARK: Setup
 
-    /// What still stands between this iPhone and a working Live Activity, most important first.
-    private var problems: [String] {
-        var list: [String] = []
-        if !remote.activitiesEnabled { list.append("Live Activities are off in Settings.") }
-        if !remote.notificationsAllowed { list.append("Notifications are off in Settings.") }
-        guard let summary else { return list }
-        if summary.providerEnvironment == nil {
-            list.append("Home Assistant has no APNs provider configured yet.")
-        } else if let provider = summary.providerEnvironment, provider != summary.environment {
-            list.append("Home Assistant’s provider uses \(provider) and this build uses \(summary.environment). Pushes are held.")
-        }
-        if !summary.pushToStartRegistered { list.append("Waiting for this iPhone’s push-to-start token.") }
-        if let notifications = summary.notifications, notifications != "ready" {
-            list.append(LiveActivityWire.deliveryTitle(notifications) + ".")
-        }
-        return list
-    }
-
     @ViewBuilder private var setup: some View {
         Section {
             if summary != nil {
-                let problems = problems
+                let problems = remote.problems(for: profile.id)
                 if problems.isEmpty {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Ready")
+                            Text(remote.status(for: profile).title)
                             Text("Home Assistant can start Live Activities and send notifications.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -111,6 +93,7 @@ struct RemoteActivitiesSection: View {
         } header: {
             Text("Live Activities")
         }
+        .listRowBackground(Theme.row)
     }
 
     // MARK: Activities
@@ -142,6 +125,7 @@ struct RemoteActivitiesSection: View {
         } footer: {
             Text("Swiped one away? Tap Show again while it is still running in Home Assistant.")
         }
+        .listRowBackground(Theme.row)
     }
 
     private func row(_ activity: RemoteDeviceSummary.Custom, latest: RemoteDeviceSummary.Activity?) -> some View {
@@ -175,6 +159,61 @@ struct RemoteActivitiesSection: View {
         Task {
             do { try await action() }
             catch { detail = HAHub.message(error) }
+        }
+    }
+}
+
+/// The one-line Live Activity status of an installation, shared by the server list and its screen.
+struct LiveActivityStatus: Equatable {
+    enum Tone { case good, attention, failure, quiet }
+
+    let title: String
+    let tone: Tone
+
+    var color: Color {
+        switch tone {
+        case .good: .green
+        case .attention: .orange
+        case .failure: .red
+        case .quiet: .secondary
+        }
+    }
+}
+
+extension RemoteActivities {
+    /// What still stands between this iPhone and a working Live Activity, most important first.
+    func problems(for profileID: UUID) -> [String] {
+        var list: [String] = []
+        if !activitiesEnabled { list.append("Live Activities are off in Settings.") }
+        if !notificationsAllowed { list.append("Notifications are off in Settings.") }
+        guard let summary = summaries[profileID] else { return list }
+        if summary.providerEnvironment == nil {
+            list.append("Home Assistant has no APNs provider configured yet.")
+        } else if let provider = summary.providerEnvironment, provider != summary.environment {
+            list.append("Home Assistant’s provider uses \(provider) and this build uses \(summary.environment). Pushes are held.")
+        }
+        if !summary.pushToStartRegistered { list.append("Waiting for this iPhone’s push-to-start token.") }
+        if let notifications = summary.notifications, notifications != "ready" {
+            list.append(LiveActivityWire.deliveryTitle(notifications) + ".")
+        }
+        return list
+    }
+
+    func status(for profile: HAProfile) -> LiveActivityStatus {
+        if profile.endpoints.allSatisfy(\.needsSignIn) { return .init(title: "Sign-in required", tone: .attention) }
+        if failures[profile.id] != nil { return .init(title: "Couldn’t check Live Activities", tone: .failure) }
+        guard profile.liveActivityDeviceID != nil else { return .init(title: "Live Activities not set up", tone: .quiet) }
+        guard let summary = summaries[profile.id] else { return .init(title: "Checking Live Activities…", tone: .quiet) }
+        let issues = problems(for: profile.id)
+        if let first = issues.first {
+            let title = issues.count == 1 ? String(first.dropLast(first.hasSuffix(".") ? 1 : 0)) : "\(issues.count) things need attention"
+            return .init(title: title, tone: .attention)
+        }
+        let running = summary.custom.filter { $0.state == "active" }
+        return switch running.count {
+        case 0: .init(title: "Ready", tone: .good)
+        case 1: .init(title: "Ready · \(running[0].name) running", tone: .good)
+        default: .init(title: "Ready · \(running.count) running", tone: .good)
         }
     }
 }

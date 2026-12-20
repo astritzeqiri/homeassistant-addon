@@ -27,6 +27,7 @@ struct HomeAssistantAddonApp: App {
                     .tabItem { Label("Demo", systemImage: "rectangle.inset.filled.and.person.filled") }
                     .tag(Tab.demo)
             }
+            .tint(Theme.accent)
             .environment(remote)
             .task { await remote.run() }
             .onChange(of: scenePhase) { _, phase in

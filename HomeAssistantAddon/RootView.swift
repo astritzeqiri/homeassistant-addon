@@ -8,14 +8,13 @@ struct DemoRoute: Equatable {
 
 struct RootView: View {
     var route: DemoRoute?
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var demo = DemoActivities.shared
     @State private var sample = DemoSample.washer
     @State private var surface = PreviewSurface.lockScreen
     @State private var previewDate = Date.now
 
-    private var accent: Color { Theme.accent(for: scheme) }
+    private var accent: Color { Theme.accent }
     private var current: DemoActivities.Session? { demo.sessions[sample] }
 
     var body: some View {
@@ -31,7 +30,7 @@ struct RootView: View {
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
         }
-        .background(Theme.background(for: scheme).ignoresSafeArea())
+        .background(Theme.background.ignoresSafeArea())
         .tint(accent)
         .onChange(of: sample) { previewDate = .now }
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -111,9 +110,9 @@ struct RootView: View {
                 Button {
                     demo.start(sample)
                 } label: {
-                    Label("Start Live Activity", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    ProminentLabel("Start Live Activity", systemImage: "play.fill", fill: true)
                 }
-                .buttonStyle(.borderedProminent)
+                .prominentButton()
                 .disabled(!demo.enabled)
                 .accessibilityIdentifier("start-activity")
             } else {
@@ -133,9 +132,9 @@ struct RootView: View {
             let selected = sample
             Task { await demo.update(selected) }
         } label: {
-            Label("Update Activity", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+            ProminentLabel("Update Activity", systemImage: "arrow.clockwise", fill: true)
         }
-        .buttonStyle(.borderedProminent)
+        .prominentButton()
         .accessibilityIdentifier("update-activity")
 
         Button {

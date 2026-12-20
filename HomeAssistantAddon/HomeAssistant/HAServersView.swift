@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HAServersView: View {
     let home: HAHub
+    @Environment(RemoteActivities.self) private var remote
     @State private var path: [UUID] = []
     @State private var onboarding = false
 
@@ -19,20 +20,18 @@ struct HAServersView: View {
                     } description: {
                         Text("Sign in to receive the Live Activities your Home Assistant designs. The Demo tab works offline.")
                     } actions: {
-                        Button("Add server") { onboarding = true }
-                            .buttonStyle(.borderedProminent)
+                        Button { onboarding = true } label: { ProminentLabel("Add server") }
+                            .prominentButton()
                             .accessibilityIdentifier("ha-add-server")
                     }
                 } else {
                     List(home.profiles) { profile in
                         NavigationLink(value: profile.id) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(profile.name).font(.headline)
-                                Text(profile.endpoints.allSatisfy(\.needsSignIn) ? "Sign-in required" : "Home Assistant \(profile.version)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                            ServerRow(name: profile.name, status: remote.status(for: profile))
                         }
+                        .listRowBackground(Theme.row)
                     }
+                    .themedList()
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Add server", systemImage: "plus") { onboarding = true }
@@ -40,6 +39,7 @@ struct HAServersView: View {
                     }
                 }
             }
+            .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Servers")
             .navigationDestination(for: UUID.self) { id in
                 HAServerView(home: home, id: id)
@@ -96,7 +96,7 @@ private struct HAOnboardingView: View {
                     if case .reauthorize(_, let endpoint) = request {
                         Text(endpoint.origin.title).textSelection(.enabled)
                     } else {
-                        TextField("https://home.example.org", text: $address)
+                        TextField("Server address", text: $address, prompt: Text(verbatim: "https://home.example.org"))
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -109,6 +109,7 @@ private struct HAOnboardingView: View {
                         }
                     }
                 }
+                .listRowBackground(Theme.row)
 
                 if case .reauthorize = request {} else { discoverySection }
 
@@ -132,7 +133,10 @@ private struct HAOnboardingView: View {
                 } footer: {
                     Text("Home Assistant opens its own sign-in page and handles your password and MFA. The app requires HTTPS and Core 2026.10 or later.")
                 }
+
+                .listRowBackground(Theme.row)
             }
+            .themedList()
             .navigationTitle(request.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { work?.cancel(); dismiss() } } }
@@ -178,6 +182,7 @@ private struct HAOnboardingView: View {
                 ProgressView("Looking for advertised HTTPS addresses")
             }
         }
+        .listRowBackground(Theme.row)
     }
 
     private func signIn(_ origin: HAOrigin) {
@@ -243,6 +248,9 @@ private struct HAServerView: View {
 
     private func form(_ profile: HAProfile) -> some View {
         Form {
+            // What people open this screen for comes first: is it working, and what is running.
+            RemoteActivitiesSection(profile: profile)
+
             Section("Connection") {
                 Label(health.title, systemImage: healthSymbol)
                     .accessibilityIdentifier("ha-connection-status")
@@ -263,6 +271,8 @@ private struct HAServerView: View {
                 }
                 .disabled(testing)
             }
+
+            .listRowBackground(Theme.row)
 
             Section("Addresses") {
                 ForEach(profile.orderedEndpoints) { endpoint in
@@ -292,12 +302,15 @@ private struct HAServerView: View {
                 }
             }
 
-            RemoteActivitiesSection(profile: profile)
+            .listRowBackground(Theme.row)
 
             Section {
                 Button("Sign out", role: .destructive) { confirmLogout = true }
             }
+
+            .listRowBackground(Theme.row)
         }
+        .themedList()
     }
 
     private var healthSymbol: String {
@@ -322,5 +335,26 @@ private struct HAServerView: View {
         let profile: HAProfile?
         let active: Bool
         let retry: Int
+    }
+}
+
+/// A server in the list: its name and whether its Live Activities work on this iPhone.
+private struct ServerRow: View {
+    let name: String
+    let status: LiveActivityStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(name).font(.headline)
+            HStack(spacing: 7) {
+                Circle().fill(status.color).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(status.title)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
