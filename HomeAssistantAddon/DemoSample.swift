@@ -28,8 +28,8 @@ enum DemoSample: String, CaseIterable, Identifiable {
     func next(_ step: Step, pressed button: String) -> Step? {
         var step = step
         switch (self, button) {
-        case (.waste, "out") where !step.done: step.done = true
-        case (.printer, "pause"): step.paused = true
+        case (.waste, "done") where !step.done: step.done = true
+        case (.printer, "pause"), (.washer, "pause"): step.paused = true
         case (.printer, "resume"): step.paused = false
         case (.watering, "extend") where !step.extended: step.extended = true
         case (.watering, "stop"), (.washer, "stop"): return nil
@@ -41,51 +41,54 @@ enum DemoSample: String, CaseIterable, Identifiable {
     func view(_ step: Step = Step(), now: Date = .now, stale: Bool = false) -> ActivityView {
         switch self {
         case .washer:
+            // The washing machine example in docs/custom-activities.md.
             ActivityView(template: "washer", accent: "teal", url: "/lovelace/laundry", blocks: [
-                .header(.init(symbol: "washer.fill", title: "Washing machine", subtitle: "Cotton 40°", status: "Washing")),
-                .progress(.init(value: 0.64, label: "Progress")),
+                .header(.init(symbol: "washer.fill", title: "Washing machine", subtitle: "Cotton 40°",
+                              status: step.paused ? "Paused" : "Washing")),
+                .progress(.init(value: 0.64)),
                 .columns(.init(items: [
                     .timer(.init(end: now.addingTimeInterval(1380), label: "Done in")),
                     .rows(.init(items: [.init(symbol: "tornado", label: "Spin", value: "1200 rpm")]))
                 ])),
-                .buttons(.init(items: [.init(id: "stop", label: "Stop", symbol: "stop.fill", style: "destructive")]))
-            ])
+                .buttons(.init(items: (step.paused ? [] : [.init(id: "pause", label: "Pause", symbol: "pause.fill")])
+                    + [.init(id: "stop", label: "Stop", symbol: "stop.fill", style: "destructive")]))
+            ], compact: .init(trailing: .init(progress: 0.64)))
         case .waste:
-            ActivityView(template: "waste", accent: "green", url: nil, blocks: [
-                .header(.init(symbol: "trash.fill", title: "Bins out tonight", subtitle: "Collected tomorrow morning",
-                              status: step.done ? "Out" : nil)),
+            // What the integration's Waste collection preset renders the evening before four bins.
+            ActivityView(template: "waste", accent: "orange", url: "/calendar", blocks: [
+                .header(.init(symbol: "trash", title: "Waste collection",
+                              status: step.done ? "Prepared" : "Tomorrow", color: step.done ? "green" : "orange")),
                 .tiles(.init(items: [
                     .init(symbol: "leaf.fill", title: "Bio waste", subtitle: "Brown bin", color: "brown", image: "/local/waste/bio.png"),
+                    .init(symbol: "shippingbox.fill", title: "Mixed packaging", subtitle: "Yellow-lid bin", color: "yellow",
+                          image: "/local/waste/packaging.png"),
                     .init(symbol: "trash.fill", title: "Other waste", subtitle: "Black bin", color: "black", image: "/local/waste/other-waste.png"),
-                    .init(symbol: "shippingbox.fill", title: "Packaging", subtitle: "Yellow lid", color: "yellow", image: "/local/waste/packaging.png"),
                     .init(symbol: "newspaper.fill", title: "Paper", subtitle: "Green bin", color: "green", image: "/local/waste/paper.png")
                 ])),
-                step.done
-                    ? .text(.init(text: "Thanks, the bins are out.", style: "caption"))
-                    : .buttons(.init(items: [.init(id: "out", label: "Bins are out", symbol: "checkmark", style: "prominent")]))
-            ], compact: .init(trailing: .init(text: "4 bins")))
+                .text(.init(text: step.done ? "Bins are out" : "Put out tonight · Ready by 06:00", style: "caption", color: "secondary"))
+            ] + (step.done ? [] : [
+                .buttons(.init(items: [.init(id: "done", label: "Bins are out", symbol: "checkmark", style: "prominent")]))
+            ]), compact: .init(leading: .init(symbol: "trash.fill"), trailing: .init(text: step.done ? "Ready" : "4 out")))
         case .printer:
-            ActivityView(template: "printer", accent: "orange", url: nil, blocks: [
-                .header(.init(symbol: "printer.fill", title: "3D printer", subtitle: "Cable organizer",
-                              status: step.paused ? "Paused" : "Printing")),
-                .progress(.init(value: 0.42, text: "Layer 84 of 200", style: "ring")),
-                .rows(.init(items: [
-                    .init(symbol: "thermometer.medium", label: "Nozzle", value: "215 °C"),
-                    .init(symbol: "square.stack.3d.up", label: "Bed", value: "60 °C")
-                ])),
+            // What the integration's 3D print preset renders with progress, finish time, pause and resume.
+            ActivityView(template: "printer", accent: "purple", url: nil, blocks: [
+                .header(.init(symbol: "cube.transparent", title: "3D print",
+                              status: step.paused ? "Paused" : "Printing", color: step.paused ? "orange" : "purple")),
+                .progress(.init(value: 0.42, text: "42%", color: "purple"))
+            ] + (step.paused ? [] : [.timer(.init(end: now.addingTimeInterval(4920), label: "Estimated finish"))]) + [
                 .buttons(.init(items: [step.paused
-                    ? .init(id: "resume", label: "Resume", symbol: "play.fill", style: "prominent")
+                    ? .init(id: "resume", label: "Resume", symbol: "play.fill")
                     : .init(id: "pause", label: "Pause", symbol: "pause.fill")]))
-            ], compact: .init(trailing: .init(progress: 0.42)))
+            ], compact: .init(leading: .init(symbol: "cube.transparent", color: "purple"), trailing: .init(progress: 0.42)))
         case .watering:
-            ActivityView(template: "watering", accent: "blue", url: nil, blocks: [
-                .header(.init(symbol: "drop.fill", title: "Watering", subtitle: "Back garden", status: "Running")),
-                .timer(.init(end: now.addingTimeInterval(step.extended ? 1020 : 720), label: "Stops in")),
-                .buttons(.init(items: [
-                    .init(id: "stop", label: "Stop", symbol: "stop.fill", style: "destructive"),
-                    .init(id: "extend", label: step.extended ? "Added" : "+5 min", symbol: "plus")
-                ]))
-            ])
+            // What the integration's Watering preset renders with a finish time and stop and extend scripts.
+            ActivityView(template: "watering", accent: "teal", url: nil, blocks: [
+                .header(.init(symbol: "sprinkler.and.droplets.fill", title: "Watering", subtitle: "Back garden",
+                              status: step.extended ? "Extended" : "On")),
+                .timer(.init(end: now.addingTimeInterval(step.extended ? 1020 : 720), label: "Time left", color: "teal")),
+                .buttons(.init(items: [.init(id: "stop", label: "Stop", symbol: "stop.fill", style: "destructive")]
+                    + (step.extended ? [] : [.init(id: "extend", label: "+5 min", symbol: "plus")])))
+            ], compact: .init(leading: .init(symbol: "drop.fill", color: "teal"), trailing: .init(timer: .init(end: now.addingTimeInterval(step.extended ? 1020 : 720)))))
         case .away:
             ActivityView(template: "away", accent: "indigo", url: nil, blocks: [
                 .header(.init(symbol: "house.fill", title: "Away mode", status: "1 open", color: "orange")),

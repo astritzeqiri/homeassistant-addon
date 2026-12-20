@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .core import contract, custom, notifications, presets, view
 from .core.engine import supports
+from .provider_manager import CONF_PROVIDER_ADDON
 from .runtime import DOMAIN, RUNTIME, Runtime
 
 PANEL = "home-live-activities"
@@ -84,6 +85,7 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
             for ident, device in registry["devices"].items()
         ],
         "provider_environment": runtime.engine.provider_environment,
+        "provider_addon": runtime.entry.options.get(CONF_PROVIDER_ADDON),
         "max_activities": custom.MAX_DEFINITIONS,
         "layout": {
             "version": view.LAYOUT_VERSION,

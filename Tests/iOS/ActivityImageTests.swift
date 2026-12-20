@@ -75,14 +75,8 @@ struct ActivityImageTests {
 
     @Test func wasteContentFitsBeforeTheOuterFrameIsApplied() throws {
         // Check the content's natural height, so a 160pt outer frame cannot hide clipping.
-        var view = DemoSample.waste.view()
-        view.blocks.insert(.text(.init(text: "Put out tonight · Ready by 06:00", style: "caption")), at: 2)
-        if case .tiles(let tiles) = view.blocks[1] {
-            var items = tiles.items
-            items[2] = .init(symbol: "shippingbox.fill", title: "Mixed packaging", subtitle: "Yellow-lid bin",
-                             color: "yellow", image: "/local/waste/packaging.png")
-            view.blocks[1] = .tiles(.init(items: items))
-        }
+        // The demo carries the preset's caption and longest bin labels.
+        let view = DemoSample.waste.view()
         for width in [320.0, 358.0, 371.0, 408.0] {
             for expanded in [false, true] {
                 for (stale, feedback) in [(false, nil as String?), (true, nil), (false, "Could not reach Home Assistant"),

@@ -96,7 +96,7 @@ struct RemoteActivityContractTests {
 
     @Test @MainActor func demoButtonsMoveTheSampleOn() {
         let step = DemoSample.Step()
-        #expect(DemoSample.waste.next(step, pressed: "out")?.done == true)
+        #expect(DemoSample.waste.next(step, pressed: "done")?.done == true)
         #expect(DemoSample.watering.next(step, pressed: "stop") == nil)
         for sample in DemoSample.allCases {
             let view = sample.view()

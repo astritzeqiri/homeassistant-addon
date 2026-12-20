@@ -73,22 +73,23 @@ def _end_time(end_entity: str | None, minutes_entity: str | None) -> str | None:
 
 # Waste collection -----------------------------------------------------------------
 
+# The app's offline Bins demo (DemoSample.swift) mirrors what this preset renders: keep them in step.
 WASTE_BINS = (
-    ("bio", "Bio waste", "Brown bin", "brown"),
-    ("residual", "Other waste", "Black bin", "black"),
-    ("paper", "Paper", "Green bin", "green"),
-    ("packaging", "Mixed packaging", "Yellow-lid bin", "yellow"),
-    ("glass", "Glass", "Collection point", "teal"),
+    ("bio", "Bio waste", "Brown bin", "brown", "leaf.fill"),
+    ("residual", "Other waste", "Black bin", "black", "trash.fill"),
+    ("paper", "Paper", "Green bin", "green", "newspaper.fill"),
+    ("packaging", "Mixed packaging", "Yellow-lid bin", "yellow", "shippingbox.fill"),
+    ("glass", "Glass", "Collection point", "teal", "wineglass.fill"),
 )
 
 
 def waste_collection(inputs: dict[str, Any]) -> dict[str, Any]:
     calendars = []
-    for key, label, detail, color in WASTE_BINS:
+    for key, label, detail, color, symbol in WASTE_BINS:
         entity = _entity(inputs, f"{key}_calendar", domains=("calendar",))
         if entity:
             calendars.append({"entity_id": entity, "label": label, "detail": detail,
-                              "symbol": "trash.fill", "color": color,
+                              "symbol": symbol, "color": color,
                               **({"image": view.BIN_IMAGES[key]} if key in view.BIN_IMAGES else {})})
     if not calendars:
         raise ContractError("invalid_field", "choose at least one collection calendar")
@@ -145,6 +146,9 @@ def from_legacy_waste(config: dict[str, Any], devices: dict[str, Any]) -> dict[s
 
 
 # Equipment ------------------------------------------------------------------------
+
+
+# The app's Printer and Garden demos mirror print_job and watering: keep them in step.
 
 
 def print_job(inputs: dict[str, Any]) -> dict[str, Any]:
@@ -237,7 +241,7 @@ def blank(inputs: dict[str, Any]) -> dict[str, Any]:
 
 def _calendar_inputs() -> list[dict[str, Any]]:
     return [{"name": f"{key}_calendar", "label": f"{label} calendar", "type": "entity", "domain": "calendar"}
-            for key, label, _detail, _color in WASTE_BINS]
+            for key, label, *_ in WASTE_BINS]
 
 
 PRESETS: dict[str, dict[str, Any]] = {

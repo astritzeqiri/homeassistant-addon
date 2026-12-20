@@ -29,9 +29,10 @@ class ImageTests(TestCase):
         parsed = view.parse_view(rendered.content)
         self.assertEqual(custom.image_sources(parsed), sorted(view.BIN_IMAGES.values()))
         # A layout-2 app can ignore image and still has its title and symbol.
-        for tile in parsed["blocks"][0]["items"]:
-            self.assertEqual(tile["symbol"], "trash.fill")
-            self.assertTrue(tile["title"])
+        items = parsed["blocks"][0]["items"]
+        self.assertEqual([tile["symbol"] for tile in items],
+                         ["leaf.fill", "shippingbox.fill", "trash.fill", "newspaper.fill"])
+        self.assertTrue(all(tile["title"] for tile in items))
         self.assertLess(len(json.dumps(core.contract.content_state(parsed)).encode()), 4096)
         schema = json.loads((ROOT / "schemas/activity-view.v2.schema.json").read_text())
         self.assertEqual(minischema.validate(core.contract.content_state(parsed),

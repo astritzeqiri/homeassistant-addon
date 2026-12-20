@@ -63,6 +63,28 @@ function icon(name) {
   return `<ha-icon icon="mdi:${name}" aria-hidden="true"></ha-icon>`;
 }
 
+// The preview draws SF Symbols with the nearest Material Design icon.
+const sfIcons = {
+  "trash": "trash-can-outline", "trash.fill": "trash-can", "leaf.fill": "leaf", "leaf": "leaf",
+  "newspaper.fill": "newspaper-variant", "newspaper": "newspaper-variant-outline",
+  "shippingbox.fill": "package-variant-closed", "shippingbox": "package-variant", "wineglass.fill": "glass-wine",
+  "wineglass": "glass-wine", "calendar": "calendar", "checkmark": "check", "checkmark.circle.fill": "check-circle",
+  "washer.fill": "washing-machine", "washer": "washing-machine", "dryer.fill": "tumble-dryer",
+  "dishwasher.fill": "dishwasher", "tornado": "weather-tornado", "stop.fill": "stop", "pause.fill": "pause",
+  "play.fill": "play", "plus": "plus", "minus": "minus", "xmark": "close",
+  "cube.transparent": "cube-outline", "printer.fill": "printer", "thermometer.medium": "thermometer",
+  "square.stack.3d.up": "layers-outline", "drop.fill": "water", "sprinkler.and.droplets.fill": "sprinkler-variant",
+  "house.fill": "home", "house": "home-outline", "lock.fill": "lock", "lock.open.fill": "lock-open-variant",
+  "door.garage.closed": "garage", "door.garage.open": "garage-open", "window.vertical.open": "window-open-variant",
+  "shield.lefthalf.filled": "shield-half-full", "bolt.fill": "flash", "car.fill": "car", "bell.fill": "bell",
+  "lightbulb.fill": "lightbulb", "fan.fill": "fan", "flame.fill": "fire", "timer": "timer-outline",
+  "clock.fill": "clock", "battery.100": "battery", "powerplug.fill": "power-plug", "sun.max.fill": "white-balance-sunny",
+};
+
+function sfIcon(name) {
+  return icon(sfIcons[name] || sfIcons[String(name).replace(/\.fill$/, "")] || "shape-outline");
+}
+
 function option(value, text, selected) {
   return `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(text)}</option>`;
 }
@@ -303,7 +325,7 @@ class HomeLiveActivities extends HTMLElement {
   }
 
   renderOverview() {
-    const { activities, devices, provider_environment, yaml_error } = this.data;
+    const { activities, devices, provider_environment, provider_addon, yaml_error } = this.data;
     const ready = devices.filter((device) =>
       device.activities_enabled && device.token_ready && device.supports_custom
       && device.environment === provider_environment);
@@ -322,7 +344,10 @@ class HomeLiveActivities extends HTMLElement {
       <section class="summary-card">
         <div class="summary-icon">${icon("cloud-upload-outline")}</div>
         <div><span>Push provider</span><strong>${provider_environment ? esc(words(provider_environment)) : "Not configured"}</strong>
-          <a href="${INTEGRATION}">Integration settings</a></div>
+          <div class="summary-links">
+            <a class="summary-link" href="${INTEGRATION}">Integration ${icon("arrow-right")}</a>
+            ${provider_addon ? `<a class="summary-link" href="/hassio/addon/${encodeURIComponent(provider_addon)}/info">Add-on ${icon("arrow-right")}</a>` : ""}
+          </div></div>
       </section>
       <section class="summary-card">
         <div class="summary-icon">${icon("play-circle-outline")}</div>
@@ -871,14 +896,14 @@ class HomeLiveActivities extends HTMLElement {
   }
 
   symbol(name, color) {
-    return name ? `<span class="sf" style="color:${color}" title="${esc(name)}">${icon("circle-medium")}<span>${esc(name)}</span></span>` : "";
+    return name ? `<span class="sf" style="color:${color}" title="${esc(name)}">${sfIcon(name)}</span>` : "";
   }
 
   previewBlock(block, accent) {
     const color = this.tint(block.color, accent);
     switch (block.type) {
       case "header":
-        return `<div class="pv-header">${block.symbol ? `<span class="pv-badge" style="background:${color}33;color:${color}">${icon("shape-outline")}</span>` : ""}
+        return `<div class="pv-header">${block.symbol ? `<span class="pv-badge" style="background:${color}33;color:${color}" title="${esc(block.symbol)}">${sfIcon(block.symbol)}</span>` : ""}
           <div class="pv-grow">${block.title ? `<strong class="pv-title">${esc(block.title)}</strong>` : ""}
           ${block.subtitle ? `<div class="pv-muted">${esc(block.subtitle)}</div>` : ""}</div>
           ${block.status ? `<strong class="pv-status" style="color:${color}">${esc(block.status)}</strong>` : ""}</div>`;
@@ -895,7 +920,7 @@ class HomeLiveActivities extends HTMLElement {
       case "timer":
         return `<div class="pv-row">${block.label ? `<span>${esc(block.label)}</span>` : "<span></span>"}<strong class="pv-timer" style="color:${color}">${esc(this.timerText(block))}</strong></div>`;
       case "rows":
-        return block.items.map((row) => `<div class="pv-row"><span>${esc(row.label)}</span><strong ${row.color ? `style="color:${this.tint(row.color)}"` : ""}>${esc(row.value)}</strong></div>`).join("");
+        return block.items.map((row) => `<div class="pv-row"><span>${row.symbol ? sfIcon(row.symbol) : ""}${esc(row.label)}</span><strong ${row.color ? `style="color:${this.tint(row.color)}"` : ""}>${esc(row.value)}</strong></div>`).join("");
       case "tiles":
         return `<div class="pv-tiles">${block.items.map((tile) => {
           const tone = this.tint(tile.color, accent);
@@ -907,14 +932,14 @@ class HomeLiveActivities extends HTMLElement {
                   && !url.search && !url.hash && !url.username && !url.password) image = url.href;
             } catch { /* The phone also keeps its symbol fallback for invalid image paths. */ }
           }
-          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22">${image ? `<img class="pv-image" src="${esc(image)}" alt="" loading="lazy">` : ""}<span class="pv-dot" style="background:${tone}"></span>
+          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22">${image ? `<img class="pv-image" src="${esc(image)}" alt="" loading="lazy">` : ""}<span class="pv-dot" style="color:${tone}">${sfIcon(tile.symbol)}</span>
             <strong>${esc(tile.title)}</strong>${tile.subtitle ? `<small>${esc(tile.subtitle)}</small>` : ""}</div>`;
         }).join("")}</div>`;
       case "buttons":
         return `<div class="pv-buttons">${block.items.map((button) => {
           const tone = button.style === "destructive" ? swatches.red : this.tint(button.color, accent);
           const solid = button.style === "prominent";
-          return `<span class="pv-button" style="${solid ? `background:${tone};color:#0b1120` : `background:${tone}2e;color:${tone}`}">${esc(button.label)}</span>`;
+          return `<span class="pv-button" style="${solid ? `background:${tone};color:#0b1120` : `background:${tone}2e;color:${tone}`}">${button.symbol ? sfIcon(button.symbol) : ""}${esc(button.label)}</span>`;
         }).join("")}</div>`;
       case "columns":
         return `<div class="pv-columns">${block.items.map((item) => `<div>${this.previewBlock(item, accent)}</div>`).join("")}</div>`;
@@ -1430,6 +1455,8 @@ const styles = `
   }
   .summary-card span, .summary-card a, .summary-card small { display: block; font-size: 12px; }
   .summary-card span { font-weight: 600; color: var(--muted); }
+  .summary-links { display: flex; flex-wrap: wrap; column-gap: 16px; }
+  .summary-card .summary-links a { display: inline-flex; }
   .summary-card strong { display: block; font-size: 17px; margin: 4px 0; overflow-wrap: anywhere; }
   .workspace { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); gap: 16px; align-items: start; }
   #workspace { container: editor / inline-size; }
@@ -1754,16 +1781,21 @@ const styles = `
   .pv-tile { display: grid; gap: 2px; padding: 7px; border: 1px solid; border-radius: 10px; min-width: 0; overflow-wrap: anywhere; }
   .pv-tile strong { color: #f5f8ff; font-size: 11px; }
   .pv-tile small { color: #aab7cc; font-size: 10px; }
-  .pv-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .pv-dot { display: flex; height: 22px; align-items: center; }
+  .pv-dot ha-icon { --mdc-icon-size: 20px; }
   .pv-image { width: 100%; height: 44px; object-fit: contain; }
   .pv-image:not([hidden]) + .pv-dot { display: none; }
   .pv-buttons { display: flex; gap: 6px; }
-  .pv-button { flex: 1; text-align: center; padding: 7px 6px; border-radius: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .pv-button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 7px 6px; border-radius: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .pv-button ha-icon, .pv-row ha-icon { --mdc-icon-size: 14px; }
+  .pv-row > span:first-child { display: inline-flex; align-items: center; gap: 4px; }
+  .pv-badge ha-icon { --mdc-icon-size: 18px; }
   .pv-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
   .pv-columns > div { display: grid; gap: 6px; align-content: start; }
   .pv-divider { border: 0; border-top: 1px solid #ffffff22; margin: 0; width: 100%; }
   .pv-url { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 10px; }
   .sf { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; }
+  .sf ha-icon { --mdc-icon-size: 16px; }
   .delivery { padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--line); }
   .delivery div { display: flex; justify-content: space-between; gap: 8px; }
   .delivery div, .status-text { font-size: 13px; margin-top: 5px; }
