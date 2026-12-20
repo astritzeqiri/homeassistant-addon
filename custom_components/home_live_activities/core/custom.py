@@ -794,22 +794,47 @@ def is_test_key(key: str) -> bool:
     return TEST_MARK in key
 
 
+# A test start still in flight to this phone: sent or queued, never seen on the phone.
+TEST_PENDING = "start_pending"
+
+
+def _pending_test(engine: Engine, definition: dict[str, Any], device_id: str) -> bool:
+    """Whether an earlier test of this activity has not yet been confirmed on this phone.
+
+    iOS gives each app a small budget of remote starts. Every test uses a new key,
+    so a tap while the last start is unconfirmed would spend another one, and a
+    burst of them leaves iOS refusing starts ("push-to-start budget exceeded").
+    """
+    prefix = f"custom:{definition['id']}{TEST_MARK}"
+    return any(record["device_id"] == device_id and record["activity_key"].startswith(prefix)
+               and record["phase"] in ("starting", "active") and record["observed_at"] is None
+               for record in engine.open_records("custom"))
+
+
 async def start_test(engine: Engine, definition: dict[str, Any], content: dict[str, Any] | None,
                      now: datetime, seconds: int = TEST_SECONDS) -> dict[str, Any]:
     """Show the activity on its phones for a short while, whatever its condition says.
 
     The test has its own key, so it never touches the activity's real run, and its
-    buttons answer ``closed``. The caller ends it after ``seconds``.
+    buttons answer ``closed``. The caller ends it after ``seconds``. A phone that
+    has not yet confirmed the previous test gets no new start (``start_pending``).
     """
     if content is None:
         raise ContractError("invalid_field", "The activity could not be drawn. Check the preview warnings.")
     phones = targets(definition, engine.data["devices"])
     if not phones:
         raise ContractError("not_allowed", "No registered phone can show this activity yet.")
+    pending = [device_id for device_id in phones if _pending_test(engine, definition, device_id)]
+    if len(pending) == len(phones):
+        raise ContractError("not_allowed", "The last test has not shown up on the phone yet, so no new one was sent. "
+                            "iOS limits how often an app can start Live Activities remotely. "
+                            "Wait for it, or for two minutes, before testing again.")
     key = test_key(definition, now)
     deadline = contract.iso(now + timedelta(seconds=seconds))
-    results = []
+    results = [{"device_id": device_id, "status": TEST_PENDING} for device_id in pending]
     for device_id in phones:
+        if device_id in pending:
+            continue
         result = await engine.start(_request("start", device_id, key, now, content=content, deadline=deadline))
         status = result.get("delivery", result["status"])
         if status in TEST_BLOCKERS:

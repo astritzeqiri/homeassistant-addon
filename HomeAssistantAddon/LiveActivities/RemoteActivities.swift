@@ -37,7 +37,7 @@ enum LiveActivityWire {
         case "scheduled": "Scheduled"
         case "accepted_by_provider": "Accepted by APNs. Not proof of display."
         case "start_unconfirmed": "Start outcome unknown. Not resent."
-        case "awaiting_update_token": "Waiting for this iPhone’s update token"
+        case "awaiting_update_token": "Start not yet confirmed by this iPhone"
         case "awaiting_push_to_start_token": "Waiting for this iPhone’s push-to-start token"
         case "observed_on_device": "Seen on this iPhone"
         case "live_activities_disabled": "Live Activities are off on this iPhone"
@@ -61,12 +61,29 @@ enum LiveActivityWire {
         case "run_over": "Reached its time limit"
         case "idle": "Not running"
         case "active": "Running"
+        case "unconfirmed_start": "Started in Home Assistant · not yet on this iPhone"
         case "disabled": "Turned off in Home Assistant"
         case "waiting_for_state", "waiting_for_start": "Waiting for Home Assistant"
         case "content_invalid": "Its content could not be built"
         case "no_devices": "No phone to show it on"
         default: status.replacingOccurrences(of: "_", with: " ").capitalized
         }
+    }
+
+    /// An absent activity is not proof of dismissal when its remote start is still in flight.
+    /// Replacing it sends another push-to-start and can exhaust iOS's separate start budget.
+    /// `accepted_by_provider` is left out: updates to a confirmed activity report it too.
+    static func startIsUnconfirmed(_ delivery: String?) -> Bool {
+        switch delivery {
+        case "scheduled", "start_unconfirmed", "awaiting_update_token", "awaiting_push_to_start_token": true
+        default: false
+        }
+    }
+
+    /// The state a custom activity row shows. "Running" means confirmed by this iPhone or
+    /// at least not known to be unconfirmed; a start still in flight gets its own state.
+    static func rowState(_ state: String, delivery: String?) -> String {
+        state == "active" && startIsUnconfirmed(delivery) ? "unconfirmed_start" : state
     }
 }
 
@@ -248,6 +265,12 @@ final class RemoteActivities {
             ($0.activityState == .active || $0.activityState == .stale)
         }
         if visible { return "This activity is already showing on this iPhone." }
+        if LiveActivityWire.startIsUnconfirmed(activity.delivery) {
+            // Do not turn a missing, unconfirmed start into a fabricated dismissal.
+            // This used to let every tap consume another iOS push-to-start budget unit.
+            try await refresh(profile.id)
+            return "This iPhone hasn’t confirmed the last start yet, so nothing was resent. iOS limits how often activities can be started remotely, and repeated tries extend the wait."
+        }
         // A dismissed activity may have disappeared from Activity.activities before
         // a relaunch. Only this explicit tap reports that absence as dismissal.
         _ = try await hub.command(profile, "home_live_activities/activity/associate", [

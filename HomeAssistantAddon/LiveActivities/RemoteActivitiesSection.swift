@@ -123,23 +123,26 @@ struct RemoteActivitiesSection: View {
         } header: {
             Text("Activities")
         } footer: {
-            Text("Swiped one away? Tap Show again while it is still running in Home Assistant.")
+            Text("Show again restores an activity that was dismissed. Unconfirmed starts are not resent: repeated starts can reach iOS’s delivery limit.")
         }
         .listRowBackground(Theme.row)
     }
 
     private func row(_ activity: RemoteDeviceSummary.Custom, latest: RemoteDeviceSummary.Activity?) -> some View {
         let active = activity.state == "active"
-        var note = active ? activity.delivery.map(LiveActivityWire.deliveryTitle) : nil
-        if active, let latest, Self.template(latest.key) == activity.id, latest.phase == "active", !latest.updateToken {
+        let state = LiveActivityWire.rowState(activity.state, delivery: activity.delivery)
+        let waiting = state == "unconfirmed_start"
+        // The row state already says the start is unconfirmed; only add what it doesn't.
+        var note = active && activity.delivery != "awaiting_update_token" ? activity.delivery.map(LiveActivityWire.deliveryTitle) : nil
+        if active, !waiting, let latest, Self.template(latest.key) == activity.id, latest.phase == "active", !latest.updateToken {
             note = [note, "No update token yet"].compactMap { $0 }.joined(separator: " · ")
         }
-        return ActivityRow(name: activity.name, state: activity.state, detail: note) {
+        return ActivityRow(name: activity.name, state: state, detail: note) {
             if active, activity.lifecycleID != nil {
                 Button("Show again") { run { self.detail = try await remote.restore(activity, on: profile) } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(busy || !remote.activitiesEnabled)
+                    .disabled(busy || !remote.activitiesEnabled || waiting)
                     .accessibilityLabel("Show \(activity.name) again")
             }
         }
@@ -196,6 +199,9 @@ extension RemoteActivities {
         if let notifications = summary.notifications, notifications != "ready" {
             list.append(LiveActivityWire.deliveryTitle(notifications) + ".")
         }
+        if summary.custom.contains(where: { LiveActivityWire.rowState($0.state, delivery: $0.delivery) == "unconfirmed_start" }) {
+            list.append("A started activity hasn’t appeared on this iPhone yet.")
+        }
         return list
     }
 
@@ -209,7 +215,7 @@ extension RemoteActivities {
             let title = issues.count == 1 ? String(first.dropLast(first.hasSuffix(".") ? 1 : 0)) : "\(issues.count) things need attention"
             return .init(title: title, tone: .attention)
         }
-        let running = summary.custom.filter { $0.state == "active" }
+        let running = summary.custom.filter { LiveActivityWire.rowState($0.state, delivery: $0.delivery) == "active" }
         return switch running.count {
         case 0: .init(title: "Ready", tone: .good)
         case 1: .init(title: "Ready · \(running[0].name) running", tone: .good)
@@ -236,7 +242,7 @@ private struct ActivityRow<Accessory: View>: View {
         switch state {
         case "active": .green
         case "idle", "disabled", "ended": .secondary
-        case "waiting_for_state", "waiting_for_start", "update_held": .orange
+        case "waiting_for_state", "waiting_for_start", "update_held", "unconfirmed_start": .orange
         default: .red
         }
     }

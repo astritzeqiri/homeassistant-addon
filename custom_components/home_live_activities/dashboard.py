@@ -25,6 +25,7 @@ MODULE = f"/api/{DOMAIN}/dashboard.js"
 async def async_setup(hass: HomeAssistant) -> None:
     await hass.http.async_register_static_paths([
         StaticPathConfig(MODULE, str(Path(__file__).with_name("dashboard.js")), False),
+        StaticPathConfig(f"/api/{DOMAIN}/assets", str(Path(__file__).with_name("static")), True),
     ])
     for command in (read_dashboard, edit_activity, preview_activity, list_entities, build_preset, rename_device,
                     test_notification, test_live_activity, test_activity):

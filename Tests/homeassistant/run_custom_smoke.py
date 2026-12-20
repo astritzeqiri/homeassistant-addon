@@ -234,6 +234,12 @@ async def test_core(config_path: Path):
             module = panel["config"]["_panel_custom"]["module_url"]
             async with client.get(f"http://127.0.0.1:8123{module}") as response:
                 assert response.status == 200 and "customElements.define" in await response.text()
+            for filename, native in (("bio.png", "BinBio"), ("other-waste.png", "BinResidual"),
+                                     ("paper.png", "BinPaper"), ("packaging.png", "BinPackaging")):
+                async with client.get(f"http://127.0.0.1:8123/api/{DOMAIN}/assets/bin-images/{filename}") as response:
+                    assert response.status == 200 and response.content_type == "image/png"
+                    image = await response.read()
+                    assert image == (REPO / f"Shared/Assets.xcassets/{native}.imageset/container.png").read_bytes()
 
             built = await admin_socket("dashboard/preset", preset="entity_state",
                                        inputs={"entity": "sensor.dryer", "state": "running", "title": "Dryer"})

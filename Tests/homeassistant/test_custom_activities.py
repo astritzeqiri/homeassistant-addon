@@ -531,14 +531,59 @@ class TestRunTests(TestCase):
         self.assertIn("washer", self.runs)
         self.assertNotIn(self.engine.record(device, test["key"])["phase"], ("starting", "active"))
 
+    def observe(self, device, key):
+        record = self.engine.record(device, key)
+        run(self.engine.associate(USER, device, record["lifecycle_id"], activitykit_id="k", token="cd" * 32,
+                                  state="active"))
+
     def test_end_tests_ends_every_open_test(self):
         device = run(phone(self.engine))
         first = run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        self.observe(device, first["key"])
         self.clock.advance(seconds=1)
         second = run(custom.start_test(self.engine, definition(), content(60), self.clock()))
         run(custom.end_tests(self.engine, self.clock()))
         for key in (first["key"], second["key"]):
             self.assertNotIn(self.engine.record(device, key)["phase"], ("starting", "active"))
+
+    def test_an_unconfirmed_test_is_not_started_again(self):
+        """Repeated taps must not spend iOS's push-to-start budget on starts it has not shown."""
+        device = run(phone(self.engine))
+        first = run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        self.clock.advance(seconds=3)
+        with self.assertRaises(contract.ContractError) as refused:
+            run(custom.start_test(self.engine, definition(), content(60), self.clock()))
+        self.assertEqual(refused.exception.code, "not_allowed")
+        self.assertEqual([push["event"] for push in self.apns.pushes], ["start"])
+        self.assertEqual(len(self.engine.open_records("custom")), 1)
+        # Once the phone shows the first test, a new one can start.
+        self.observe(device, first["key"])
+        self.clock.advance(seconds=1)
+        again = run(custom.start_test(self.engine, definition(), content(60), self.clock()))
+        self.assertEqual([phone_result["device_id"] for phone_result in again["devices"]], [device])
+        self.assertNotEqual(again["devices"][0]["status"], custom.TEST_PENDING)
+        self.assertEqual([push["event"] for push in self.apns.pushes], ["start", "start"])
+
+    def test_only_the_unconfirmed_phone_is_skipped(self):
+        held = run(phone(self.engine))
+        run(custom.start_test(self.engine, definition(devices=[held]), content(), self.clock()))
+        fresh = run(phone(self.engine, token="ef" * 32))
+        self.clock.advance(seconds=1)
+        result = run(custom.start_test(self.engine, definition(devices=[held, fresh]), content(), self.clock()))
+        self.assertIn({"device_id": held, "status": custom.TEST_PENDING}, result["devices"])
+        sent = next(item for item in result["devices"] if item["device_id"] == fresh)
+        self.assertNotEqual(sent["status"], custom.TEST_PENDING)
+        self.assertIsNotNone(self.engine.record(fresh, result["key"]))
+        self.assertIsNone(self.engine.record(held, result["key"]))
+
+    def test_an_ended_unconfirmed_test_no_longer_holds_the_next(self):
+        device = run(phone(self.engine))
+        first = run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        run(custom.end_tests(self.engine, self.clock(), first["key"]))
+        self.clock.advance(seconds=1)
+        result = run(custom.start_test(self.engine, definition(), content(), self.clock()))
+        self.assertEqual(result["devices"][0]["device_id"], device)
+        self.assertNotEqual(result["devices"][0]["status"], custom.TEST_PENDING)
 
     def test_undrawable_content_or_no_phone_is_refused(self):
         with self.assertRaises(contract.ContractError):

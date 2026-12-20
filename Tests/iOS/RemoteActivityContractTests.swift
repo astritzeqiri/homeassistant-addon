@@ -157,6 +157,33 @@ struct RemoteActivityContractTests {
         #expect(summary.custom.first?.lifecycleID == "0F6C2B9A-8E4D-4F30-92AB-45CD6F1C2B9A")
     }
 
+    @Test func missingRemoteStartIsNotTreatedAsDismissal() throws {
+        for delivery in ["scheduled", "awaiting_update_token", "start_unconfirmed", "awaiting_push_to_start_token"] {
+            let json = HAJSON.object([
+                "environment": .string("production"),
+                "custom": .array([.object([
+                    "id": .string("light"), "name": .string("Light"), "state": .string("active"),
+                    "delivery": .string(delivery), "lifecycle_id": .string(UUID().uuidString)
+                ])])
+            ])
+            let summary = try #require(RemoteDeviceSummary(json))
+            #expect(LiveActivityWire.startIsUnconfirmed(summary.custom.first?.delivery))
+            let row = LiveActivityWire.rowState("active", delivery: delivery)
+            #expect(row == "unconfirmed_start", "an unconfirmed start is never shown as Running")
+            #expect(LiveActivityWire.deliveryTitle(row) != "Running")
+        }
+        #expect(LiveActivityWire.rowState("active", delivery: "observed_on_device") == "active")
+        #expect(LiveActivityWire.rowState("active", delivery: nil) == "active")
+        #expect(LiveActivityWire.rowState("idle", delivery: "awaiting_update_token") == "idle")
+        // A confirmed dismissal can still be restored. An accepted update must not
+        // be mistaken for an unconfirmed start, since both use the same provider result.
+        for delivery in ["dismissed_on_device", "observed_on_device", "accepted_by_provider"] {
+            #expect(!LiveActivityWire.startIsUnconfirmed(delivery))
+        }
+        #expect(!LiveActivityWire.startIsUnconfirmed(nil), "older integrations remain compatible")
+        #expect(LiveActivityWire.deliveryTitle("awaiting_update_token").contains("not yet confirmed"))
+    }
+
     @Test func savedProfilesWithoutBindingStillDecode() throws {
         let profile = HAProfile(id: UUID(), name: "Home", version: "2026.12.2", timeZone: "Europe/Ljubljana", endpoints: [], preferredRole: .local)
         var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any])

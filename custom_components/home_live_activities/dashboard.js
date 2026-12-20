@@ -157,6 +157,8 @@ const deliveryLabels = {
   environment_mismatch: "Installed from a different app build",
   live_activities_disabled: "Live Activities off on this phone",
   not_supported_by_app: "App update needed",
+  // A dashboard test the phone has not shown yet; another start would only spend its push-to-start budget.
+  start_pending: "Its previous test hasn’t appeared yet, so it wasn’t sent again",
 };
 
 function esc(value) {
@@ -221,6 +223,21 @@ function checkDesignShape(value) {
   return value;
 }
 
+// The same Saubermacher artwork bundled by the iOS app; paths remain valid on the wire.
+const binArtwork = [
+  { name: "Bio waste", source: "/local/waste/bio.png", asset: "/api/home_live_activities/assets/bin-images/bio.png", pattern: /bio|organic|brown.?bin|rjav/ },
+  { name: "Other waste", source: "/local/waste/other-waste.png", asset: "/api/home_live_activities/assets/bin-images/other-waste.png", pattern: /residual|other.?waste|restmull|ostanek|mesani.?komunalni|black.?bin|crn/ },
+  { name: "Paper", source: "/local/waste/paper.png", asset: "/api/home_live_activities/assets/bin-images/paper.png", pattern: /paper|papir|green.?bin|zelen/ },
+  { name: "Mixed packaging", source: "/local/waste/packaging.png", asset: "/api/home_live_activities/assets/bin-images/packaging.png", pattern: /packag|embalaz|plastic|yellow.?bin|rumen/ },
+];
+function demoBinImage(item) {
+  const text = `${item.label || item.title || ""} ${item.entity_id || ""}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return binArtwork.find((art) => art.pattern.test(text))?.source;
+}
+function binArtworkField(path, value) {
+  return `<div class="bin-art-options" role="group" aria-label="Bin artwork">${binArtwork.map((art) => `<button type="button" class="bin-art-choice" data-action="bin-art" data-path="${path}" data-value="${art.source}" aria-label="Use ${art.name} image" title="${art.name}" aria-pressed="${value === art.source}"><img src="${art.asset}" alt=""><span>${art.name}</span></button>`).join("")}</div>`;
+}
+
 function demoPreview(definition, now = Date.now()) {
   const hint = `${definition.name} ${JSON.stringify(definition.blocks || [])}`.toLowerCase();
   const watering = /irrigat|water|sprinkler|drop.fill/.test(hint);
@@ -267,10 +284,14 @@ function demoPreview(definition, now = Date.now()) {
     if (raw.type === "progress" && !isTemplate(raw.value)) result.value = Math.max(0, Math.min(1, Number(raw.value || 0) / 100));
     if (raw.type === "columns") result.items = (Array.isArray(raw.items) ? raw.items : []).map(block).filter(Boolean);
     else if (["tiles", "rows", "buttons"].includes(raw.type)) {
-      if (Array.isArray(raw.items)) result.items = raw.items.filter((item) => item.visible !== false).map(object);
+      if (Array.isArray(raw.items)) result.items = raw.items.filter((item) => item.visible !== false).map((item) => {
+        const rendered = object(item);
+        if (raw.type === "tiles" && !rendered.image) rendered.image = demoBinImage(item);
+        return rendered;
+      });
       else if (raw.type === "tiles") result.items = (definition.calendars || []).slice(0, 4).map((calendar) => ({
         title: calendar.label || "Collection", subtitle: "Tomorrow · 06:00", symbol: calendar.symbol || "trash.fill",
-        color: calendar.color || "orange", image: calendar.image,
+        color: calendar.color || "orange", image: isTemplate(calendar.image) ? demoBinImage(calendar) : calendar.image || demoBinImage(calendar),
       }));
       else if (raw.type === "buttons") result.items = Object.keys(definition.actions || {}).slice(0, 3)
         .map((id) => ({ id, label: words(id), symbol: "checkmark" }));
@@ -363,22 +384,24 @@ function dotColor(value) {
 }
 
 function colorField(path, value, label = "Colour") {
-  const shown = boundValue(value);
-  return `<label>${label}<span class="with-dot"><span class="dot" style="--dot:${dotColor(shown) || "transparent"}"></span>
-    <input data-path="${path}" data-bound data-color value="${esc(shown)}" list="colors" placeholder="Default" spellcheck="false"></span></label>`;
+  return swatchPicker(path, value, label);
 }
-
-// Named colours as swatches, with a free field for anything else (#hex, a template).
+function colourName(value) {
+  return !value ? "Default" : isTemplate(value) || String(value).startsWith("@") ? "Template" : String(value).startsWith("#") ? value.toUpperCase() : words(value);
+}
+// Swatches and a native custom picker, while retaining named colours, entity bindings and Jinja.
 function swatchPicker(path, value, label) {
   const current = typeof value === "string" ? value : "";
-  const custom = current && !palette.includes(current) ? boundValue(current) : "";
-  return `<div class="field swatch-field"><span class="field-label">${label}</span>
+  const colours = [...palette, "brown", "black", "white"];
+  const custom = current && !colours.includes(current) ? boundValue(current) : "";
+  return `<div class="field swatch-field"><div class="colour-heading"><span class="field-label">${label}</span><span class="colour-value">${esc(colourName(current))}</span></div>
     <div class="swatches" role="group" aria-label="${label}">
-      ${palette.map((color) => `<button type="button" class="swatch" data-action="swatch" data-path="${path}" data-value="${color}"
-        style="--dot:${swatches[color]}" aria-label="${words(color)}" title="${words(color)}" aria-pressed="${color === current}"></button>`).join("")}
+      <button type="button" class="swatch swatch-default" data-action="swatch" data-path="${path}" data-value="" aria-label="Default ${label.toLowerCase()}" title="Default" aria-pressed="${!current}"><span aria-hidden="true">∅</span></button>
+      ${colours.map((color) => `<button type="button" class="swatch" data-action="swatch" data-path="${path}" data-value="${color}" style="--dot:${swatches[color]}" aria-label="${words(color)}" title="${words(color)}" aria-pressed="${color === current}"></button>`).join("")}
+      <label class="native-colour" title="Choose a custom colour"><input type="color" data-native-color="${path}" value="${dotColor(current) || swatches.blue}" aria-label="Choose custom ${label.toLowerCase()}"><span aria-hidden="true">${icon("eyedropper")}</span></label>
     </div>
-    <input class="swatch-custom" data-path="${path}" data-bound data-color value="${esc(custom)}" list="colors"
-      placeholder="Or another colour, #hex or template" spellcheck="false" aria-label="Custom ${label.toLowerCase()}"></div>`;
+    <details class="colour-custom" ${custom ? "open" : ""}><summary>Custom value or template</summary>
+      <input class="swatch-custom" data-path="${path}" data-bound data-color value="${esc(custom)}" list="colors" placeholder="#RRGGBB, named colour or template" spellcheck="false" aria-label="Custom ${label.toLowerCase()}"></details></div>`;
 }
 
 // A row of mutually exclusive choices, drawn as an iOS-style segmented control.
@@ -464,10 +487,11 @@ class HomeLiveActivities extends HTMLElement {
         <datalist id="colors"></datalist>
       </main>`;
     this.shadowRoot.addEventListener("click", (event) => this.onClick(event));
-    this.shadowRoot.addEventListener("change", (event) => this.onChange(event));
-    this.shadowRoot.addEventListener("input", (event) => this.onInput(event));
+    this.shadowRoot.addEventListener("change", (event) => this.historyInput(event, () => this.onChange(event)));
+    this.shadowRoot.addEventListener("input", (event) => this.historyInput(event, () => this.onInput(event)));
+    this.shadowRoot.addEventListener("keydown", (event) => this.historyShortcut(event));
     this.shadowRoot.addEventListener("error", (event) => {
-      if (event.target.matches?.("img.pv-image")) event.target.hidden = true;
+      if (event.target.matches?.("img.pv-image")) this.previewImageError(event.target);
     }, true);
     this.shadowRoot.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -849,6 +873,7 @@ class HomeLiveActivities extends HTMLElement {
     this.jsonErrors = new Set();
     this.invalidFields = new Map();
     this.forceOpen = new Set();
+    this.editHistory = null;
     this.previewVersion = (this.previewVersion || 0) + 1;
     const state = item ? (item.enabled ? item.status.state : "disabled") : "draft";
     workspace.innerHTML = `
@@ -863,6 +888,7 @@ class HomeLiveActivities extends HTMLElement {
         </div>
         <button type="button" class="icon-button" id="close" aria-label="Close editor">${icon("close")}</button>
       </div>
+      ${this.historyControls()}
       <details class="designer-launch"><summary>${icon("pencil-ruler")} Advanced customization</summary>
         <div class="designer-entry"><div><strong>Visual layout designer</strong><small>Arrange blocks on the canvas. JSON, conditions and actions stay editable.</small></div><button type="button" class="secondary" id="open-designer">Open designer</button></div></details>
       <div class="editor-body">
@@ -910,9 +936,152 @@ class HomeLiveActivities extends HTMLElement {
         </aside>
       </div>`;
     this.renderFields();
+    this.resetHistory();
     this.renderPreview();
     this.updateSaveState();
     this.preview();
+  }
+
+  newBlockItem(type) {
+    if (type === "buttons") {
+      const taken = new Set([...this.buttonIds(), ...Object.keys(this.draft.actions || {})]);
+      let id = "button";
+      for (let index = 2; taken.has(id); index++) id = `button_${index}`;
+      return { id, label: "New button" };
+    }
+    if (type === "tiles") return { title: "New tile", symbol: "square.fill" };
+    if (type === "columns") return { type: "text", text: "New text" };
+    return { label: "Detail", value: "Value" };
+  }
+
+  newBlock(type) {
+    const block = { type };
+    if (type === "header") Object.assign(block, { title: this.draft.name || "Activity", symbol: "house.fill" });
+    if (type === "text") block.text = "New text";
+    if (type === "progress") block.value = 50;
+    if (type === "timer") block.end = new Date(Date.now() + 300000).toISOString();
+    if (type in itemFields) block.items = [this.newBlockItem(type)];
+    if (type === "columns") block.items = [this.newBlockItem(type), this.newBlockItem(type)];
+    return block;
+  }
+
+  previewImageError(image) {
+    const fallback = image.dataset.builtinSrc;
+    if (fallback && image.getAttribute("src") !== fallback) {
+      image.hidden = false;
+      image.src = fallback;
+    } else image.hidden = true;
+    this.fitPreview();
+  }
+
+  historyControls() {
+    return `<div class="draft-history" role="group" aria-label="Draft edit history"><button type="button" class="secondary" data-edit-history="undo" disabled title="Undo draft edit (⌘/Ctrl Z)">${icon("undo")} Undo</button><button type="button" class="secondary" data-edit-history="redo" disabled title="Redo draft edit (⌘/Ctrl Shift Z)">${icon("redo")} Redo</button><small>Unsaved draft only</small></div>`;
+  }
+
+  historyInput(event, action) {
+    const target = event.target;
+    this.historyGroup = target.dataset.path || target.dataset.nativeColor || target.dataset.conditionTemplate
+      || (target.dataset.conditionField ? `${target.dataset.conditionPath}:${target.dataset.rule}:${target.dataset.conditionField}` : null)
+      || target.dataset.json || (target.dataset.entry ? `${target.dataset.map}:${target.dataset.entryKey}:${target.dataset.entry}` : null)
+      || (target.id === "json" ? "raw-json" : null);
+    try { action(); } finally { this.historyGroup = null; }
+  }
+
+  historySnapshot() {
+    const conditions = [...(this.conditionEditors || [])].filter(([, state]) => state.mode === "visual"
+      && state.root.rules.length && !conditionTemplate(state.root)).map(([path, state]) => [path, { source: state.source, mode: state.mode, root: state.root }]);
+    return structuredClone({ draft: this.draft, jsonBuffer: this.jsonBufferDirty ? this.jsonBuffer : null,
+      jsonBufferDirty: Boolean(this.jsonBufferDirty), jsonErrors: [...(this.jsonErrors || [])],
+      invalidFields: [...(this.invalidFields || [])], conditions,
+      designerIndex: this.designerIndex || 0, designerTab: this.designerTab || "block", manualId: this.manualId });
+  }
+
+  historyFingerprint(snapshot) {
+    const { designerIndex, designerTab, manualId, ...data } = snapshot;
+    return JSON.stringify(data);
+  }
+
+  resetHistory() {
+    this.editHistory = [this.historySnapshot()];
+    this.historyIndex = 0;
+    this.historyBaseline = JSON.stringify(this.draft);
+    this.lastHistoryGroup = null;
+    this.updateHistoryControls();
+  }
+
+  recordHistory() {
+    if (!this.editHistory || this.restoringHistory || this.readonly) return;
+    const snapshot = this.historySnapshot();
+    if (this.historyFingerprint(snapshot) === this.historyFingerprint(this.editHistory[this.historyIndex])) return;
+    const now = Date.now();
+    const coalesce = this.historyGroup && this.historyGroup === this.lastHistoryGroup && now - this.lastHistoryAt < 700
+      && this.historyIndex > 0 && this.historyIndex === this.editHistory.length - 1;
+    this.editHistory.length = this.historyIndex + 1;
+    if (coalesce) this.editHistory[this.historyIndex] = snapshot;
+    else {
+      this.editHistory.push(snapshot);
+      if (this.editHistory.length > 80) this.editHistory.shift();
+      this.historyIndex = this.editHistory.length - 1;
+    }
+    this.lastHistoryGroup = this.historyGroup;
+    this.lastHistoryAt = now;
+    this.updateHistoryControls();
+  }
+
+  updateHistoryControls() {
+    this.shadowRoot?.querySelectorAll("[data-edit-history]").forEach((button) => {
+      button.disabled = this.readonly || this.mutating || !this.editHistory
+        || (button.dataset.editHistory === "undo" ? this.historyIndex <= 0 : this.historyIndex >= this.editHistory.length - 1);
+    });
+  }
+
+  restoreHistory(direction) {
+    if (this.readonly || this.mutating || !this.editHistory || ![-1, 1].includes(direction)) return;
+    const index = this.historyIndex + direction;
+    if (index < 0 || index >= this.editHistory.length) return;
+    const snapshot = structuredClone(this.editHistory[index]);
+    const focused = this.shadowRoot.activeElement;
+    const focusPath = focused?.dataset.path;
+    const editingField = focused?.matches?.("input, textarea, select");
+    const currentIndex = this.designerIndex || 0;
+    const currentTab = this.designerTab || "block";
+    const focusJSON = focused?.id === "json";
+    const selection = focused && typeof focused.selectionStart === "number" ? [focused.selectionStart, focused.selectionEnd] : null;
+    this.historyIndex = index;
+    this.lastHistoryGroup = null;
+    this.restoringHistory = true;
+    try {
+      this.draft = snapshot.draft;
+      this.jsonBuffer = snapshot.jsonBuffer;
+      this.jsonBufferDirty = snapshot.jsonBufferDirty;
+      this.jsonErrors = new Set(snapshot.jsonErrors);
+      this.invalidFields = new Map(snapshot.invalidFields);
+      this.conditionEditors = new Map(snapshot.conditions.map(([path, state]) => [path, { ...state,
+        owner: path === "active" ? this.draft : getPath(this.draft, path.split(".").slice(0, -1).join(".")) }]));
+      this.designerIndex = editingField ? Math.min(currentIndex, Math.max(0, (this.draft.blocks?.length || 1) - 1)) : snapshot.designerIndex;
+      this.designerTab = editingField ? currentTab : snapshot.designerTab;
+      this.manualId = snapshot.manualId;
+      if (this.jsonBufferDirty) this.forceOpen.add("json");
+      this.renderFields();
+      this.markDirty();
+      this.dirty = this.isNew || JSON.stringify(this.draft) !== this.historyBaseline || this.jsonErrors.size > 0 || snapshot.conditions.length > 0;
+      this.updateSaveState();
+      this.notice(direction < 0 ? "Undid draft edit." : "Redid draft edit.");
+      const target = focused?.isConnected ? focused : focusPath ? this.find("fields").querySelector(`[data-path="${CSS.escape(focusPath)}"]`)
+        : focusJSON ? this.find("json") : null;
+      const fallback = this.find("designer-inspector") || this.shadowRoot.querySelector("[data-edit-history]:not(:disabled)");
+      (target || fallback)?.focus({ preventScroll: true });
+      if (target && selection) { try { target.setSelectionRange(...selection); } catch { /* Colour/number controls have no text selection. */ } }
+    } finally { this.restoringHistory = false; }
+  }
+
+  historyShortcut(event) {
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || this.readonly || !this.form) return;
+    if (!this.form.contains(event.target) && !event.target.closest?.(".draft-history")) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    event.preventDefault();
+    this.restoreHistory(key === "y" || event.shiftKey ? 1 : -1);
   }
 
   // The designer reuses the real form, preview and save controls. No second draft or schema.
@@ -926,7 +1095,7 @@ class HomeLiveActivities extends HTMLElement {
     dialog.id = "designer";
     dialog.setAttribute("aria-labelledby", "designer-title");
     dialog.innerHTML = `<header class="designer-heading"><div><span class="designer-eyebrow">Advanced customization</span><h2 id="designer-title">${esc(this.draft.name || "New activity")}</h2><p>Visual designer · edits the same activity JSON${this.readonly ? " · Read only" : ""}</p></div>
-      <div class="designer-heading-actions"><button type="button" class="link" data-action="export-design">${icon("download")} Download JSON</button><button type="button" class="secondary" id="close-designer">${icon("arrow-left")} Back to editor</button></div></header>
+      <div class="designer-heading-actions">${this.historyControls()}<button type="button" class="link" data-action="export-design">${icon("download")} Download JSON</button><button type="button" class="secondary" id="close-designer">${icon("arrow-left")} Back to editor</button></div></header>
       <p id="designer-notice" role="status"></p>
       <div class="designer-layout"><aside class="designer-library" aria-label="Designer blocks"><div id="designer-layers"></div></aside>
         <section id="designer-canvas" aria-label="Design preview"></section>
@@ -983,6 +1152,7 @@ class HomeLiveActivities extends HTMLElement {
     this.renderFields();
     dialog.showModal();
     this.refreshDesignerPreview();
+    this.updateHistoryControls();
     dialog.querySelector("#close-designer").focus();
   }
 
@@ -1104,6 +1274,7 @@ class HomeLiveActivities extends HTMLElement {
       this.jsonBufferDirty = true;
       this.find("json").value = text;
       this.find("json-message").textContent = "File loaded. Review it and select Apply JSON.";
+      this.recordHistory();
       this.updateSaveState();
     } catch (error) { this.notice(error.message || "Could not import JSON.", true); }
     input.value = "";
@@ -1235,6 +1406,7 @@ class HomeLiveActivities extends HTMLElement {
               <label>Detail<input data-path="calendars.${index}.detail" value="${esc(calendar.detail)}" maxlength="40"></label>
               <label>SF Symbol<input class="mono" data-path="calendars.${index}.symbol" value="${esc(calendar.symbol)}" placeholder="calendar" spellcheck="false"></label>
               <label>Image path<input class="mono" data-path="calendars.${index}.image" value="${esc(calendar.image)}" maxlength="512" placeholder="/local/waste/bio.png" spellcheck="false"></label>
+              ${binArtworkField(`calendars.${index}.image`, calendar.image)}
               ${colorField(`calendars.${index}.color`, calendar.color)}
             </div>
           </div>`).join("")}</div>
@@ -1377,7 +1549,7 @@ class HomeLiveActivities extends HTMLElement {
         ${itemFields[type].map(([name, label]) => name === "color" ? colorField(`${path}.items.${index}.color`, item.color)
           : name === "id" ? `<label>${label}<input class="mono" data-path="${path}.items.${index}.id" value="${esc(item.id)}" pattern="[a-z][a-z0-9_]{0,31}" spellcheck="false" placeholder="stop"></label>`
             : name === "symbol" ? symbolField(`${path}.items.${index}.symbol`, item.symbol)
-              : field(`${path}.items.${index}.${name}`, label, item[name])).join("")}
+              : field(`${path}.items.${index}.${name}`, label, item[name]) + (type === "tiles" && name === "image" ? binArtworkField(`${path}.items.${index}.image`, item.image) : "")).join("")}
         ${type === "buttons" ? choice(`${path}.items.${index}.style`, "Style", [["", "Normal"], "prominent", "destructive"], item.style) : ""}
         </div>
         <details class="visible" data-key="visible:${path}.items.${index}" ${item.visible || this.isOpen(`visible:${path}.items.${index}`) ? "open" : ""}>
@@ -1692,7 +1864,8 @@ class HomeLiveActivities extends HTMLElement {
                   && !url.search && !url.hash && !url.username && !url.password) image = url.href;
             } catch { /* The phone also keeps its symbol fallback for invalid image paths. */ }
           }
-          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22">${image ? `<img class="pv-image" src="${esc(image)}" alt="" loading="lazy">` : ""}<span class="pv-dot" style="color:${tone}">${sfIcon(tile.symbol)}</span>
+          const builtin = image ? binArtwork.find((art) => new URL(image, window.location.origin).pathname === art.source)?.asset : "";
+          return `<div class="pv-tile" style="border-color:${tone}66;background:${tone}22">${image ? `<img class="pv-image" src="${esc(image)}" ${builtin ? `data-builtin-src="${builtin}"` : ""} alt="" loading="lazy">` : ""}<span class="pv-dot" style="color:${tone}">${sfIcon(tile.symbol)}</span>
             <div class="pv-tile-copy"><strong>${esc(tile.title)}</strong>${tile.subtitle ? `<small>${esc(tile.subtitle)}</small>` : '<small aria-hidden="true">&nbsp;</small>'}</div></div>`;
         }).join("")}</div>`;
       case "buttons":
@@ -1765,7 +1938,7 @@ class HomeLiveActivities extends HTMLElement {
     status.classList.toggle("error", overflow);
     status.textContent = overflow
       ? `Too much content: about ${Math.ceil(height + padding)} / ${policy.max_height} pt, even at the tightest layout. Shorten text or remove rows/blocks; the phone may clip this content.`
-      : `${["Comfortable", "Compact", "Tight"][chosen]} layout · about ${Math.ceil(height + padding)} / ${policy.max_height} pt${chosen ? " · Secondary subtitles hidden" : ""}`;
+      : `${["Comfortable", "Compact", "Tight"][chosen]} layout · about ${Math.min(policy.max_height, Math.ceil(height + padding))} / ${policy.max_height} pt${chosen ? " · Secondary subtitles hidden" : ""}`;
     const meter = this.find("designer-budget");
     if (meter) { meter.max = policy.max_height; meter.value = Math.min(height + padding, policy.max_height); meter.classList.toggle("over-budget", overflow); }
     card.dataset.density = chosen;
@@ -1804,7 +1977,7 @@ class HomeLiveActivities extends HTMLElement {
     this.previewObserver.observe(this.find("phone"));
     for (const image of this.find("phone").querySelectorAll("img")) {
       image.addEventListener("load", () => this.fitPreview(), { once: true });
-      image.addEventListener("error", () => { image.hidden = true; this.fitPreview(); }, { once: true });
+      image.addEventListener("error", () => this.fitPreview());
     }
     this.fitPreview();
     document.fonts?.ready.then(() => { if (this.isConnected) this.fitPreview(); });
@@ -2051,6 +2224,11 @@ class HomeLiveActivities extends HTMLElement {
       this.structural(() => { if (block.visible === false) delete block.visible; else block.visible = false; });
       return;
     }
+    if (action === "bin-art") {
+      if (!binArtwork.some((art) => art.source === button.dataset.value)) return;
+      this.structural(() => setPath(def, path, button.dataset.value));
+      return;
+    }
     if (action === "entry-add" || action === "entry-remove") {
       const map = getPath(def, path) || {};
       if (action === "entry-add") {
@@ -2070,13 +2248,8 @@ class HomeLiveActivities extends HTMLElement {
     if (action.startsWith("condition-")) return void this.conditionAction(button);
     if (action === "add-block") {
       const type = button.dataset.type;
-      const block = { type };
-      if (type === "header") Object.assign(block, { symbol: "house.fill", title: def.name || "" });
-      if (type === "text") block.text = "";
-      if (type === "progress") block.value = "";
-      if (type === "timer") block.end = "";
-      if (type in itemFields) block.items = [type === "buttons" ? { id: "", label: "" } : {}];
-      if (type === "columns") block.items = [{ type: "text", text: "" }, { type: "text", text: "" }];
+      if (!Array.isArray(def.blocks) || !Object.hasOwn(blockNames, type) || def.blocks.length >= this.data.layout.max_blocks) return;
+      const block = this.newBlock(type);
       this.forceOpen.add(`block:blocks.${def.blocks.length}`);
       const adder = this.find("fields").querySelector(".add-block");
       if (adder) adder.open = false;
@@ -2086,11 +2259,13 @@ class HomeLiveActivities extends HTMLElement {
       added?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       added?.querySelector(".block-body input, .block-body textarea")?.focus({ preventScroll: true });
     } else if (action === "swatch") {
-      const value = button.getAttribute("aria-pressed") === "true" ? undefined : button.dataset.value;
+      const value = button.getAttribute("aria-pressed") === "true" ? undefined : button.dataset.value || undefined;
       setPath(def, path, value);
       const group = button.closest(".swatch-field");
       group.querySelectorAll(".swatch").forEach((node) => node.setAttribute("aria-pressed", String(node === button && Boolean(value))));
-      group.querySelector(".swatch-custom").value = "";
+      const custom = group.querySelector(".swatch-custom");
+      custom.value = "";
+      this.syncColor(custom, value);
       this.markDirty();
     } else if (action === "move") {
       const keys = path.split(".");
@@ -2109,12 +2284,13 @@ class HomeLiveActivities extends HTMLElement {
       this.structural(() => setPath(def, path, undefined));
     } else if (action === "add-item") {
       const block = getPath(def, path);
-      const item = block.type === "columns" ? { type: "text", text: "" } : block.type === "buttons" ? { id: "", label: "" } : {};
+      if (!Array.isArray(block?.items) || block.items.length >= this.data.layout.max_items[block.type]) return;
+      const item = this.newBlockItem(block.type);
       this.structural(() => block.items.push(item));
     } else if (action === "items-mode") {
       const block = getPath(def, path);
       this.structural(() => {
-        block.items = Array.isArray(block.items) ? "{{ [] }}" : [block.type === "buttons" ? { id: "", label: "" } : {}];
+        block.items = Array.isArray(block.items) ? "{{ [] }}" : [this.newBlockItem(block.type)];
       });
     } else if (action === "add-calendar") {
       this.structural(() => { def.calendars = [...(def.calendars || []), { entity_id: "" }]; });
@@ -2145,6 +2321,7 @@ class HomeLiveActivities extends HTMLElement {
     // Buttons on a closed block card act without opening or closing it.
     if (button.closest("summary") && (button.dataset.action || button.dataset.entity)) event.preventDefault?.();
     const { id, dataset } = button;
+    if (dataset.editHistory) return void this.restoreHistory(dataset.editHistory === "undo" ? -1 : 1);
     if (dataset.entity) return void this.openEntity(dataset.entity);
     if (id === "menu") {
       this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
@@ -2263,9 +2440,7 @@ class HomeLiveActivities extends HTMLElement {
       const block = getPath(this.draft, target.dataset.path);
       this.structural(() => {
         for (const key of Object.keys(block)) delete block[key];
-        block.type = target.value;
-        if (target.value in itemFields) block.items = [{}];
-        else if (target.value !== "header") block[{ text: "text", progress: "value", timer: "end" }[target.value]] = "";
+        Object.assign(block, this.newBlock(target.value));
       });
       return;
     }
@@ -2275,7 +2450,15 @@ class HomeLiveActivities extends HTMLElement {
   onInput(event) {
     const target = event.target;
     if (target.closest?.(".entity-field")) this.syncEntity(target);
-    if (!this.form?.contains(target) || this.readonly || target.id === "json") return;
+    if (!this.form?.contains(target) || this.readonly) return;
+    if (target.dataset.nativeColor) {
+      setPath(this.draft, target.dataset.nativeColor, target.value);
+      const custom = target.closest(".swatch-field").querySelector(".swatch-custom");
+      custom.value = target.value;
+      this.syncColor(custom, target.value);
+      this.markDirty();
+      return;
+    }
     if (target.dataset.actionTarget) {
       const path = target.dataset.actionTarget + ".data";
       const map = getPath(this.draft, path) || {};
@@ -2356,6 +2539,7 @@ class HomeLiveActivities extends HTMLElement {
       this.jsonBuffer = target.value;
       this.jsonBufferDirty = target.value !== JSON.stringify(clean(this.draft), null, 2);
       this.find("json-message").textContent = this.jsonBufferDirty ? "JSON edits are not applied yet." : "Designer and form settings use this same definition.";
+      this.recordHistory();
       this.updateSaveState();
       return;
     }
@@ -2406,11 +2590,17 @@ class HomeLiveActivities extends HTMLElement {
   syncColor(input, value) {
     const dot = input.closest(".with-dot")?.querySelector(".dot");
     if (dot) dot.style.setProperty("--dot", dotColor(boundValue(value)) || "transparent");
-    input.closest(".swatch-field")?.querySelectorAll(".swatch").forEach((node) =>
-      node.setAttribute("aria-pressed", String(node.dataset.value === value)));
+    const group = input.closest(".swatch-field");
+    group?.querySelectorAll(".swatch").forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.value === (value || ""))));
+    if (group) {
+      group.querySelector(".colour-value").textContent = colourName(value);
+      const picker = group.querySelector("[data-native-color]");
+      if (dotColor(value)) picker.value = dotColor(value);
+    }
   }
 
   updateSaveState() {
+    this.updateHistoryControls();
     const state = this.find("save-state");
     if (!state) return;
     const text = this.readonly ? "Read only" : this.jsonBufferDirty ? "JSON not applied" : this.dirty ? (this.isNew ? "New draft" : "Unsaved") : "Saved";
@@ -2449,6 +2639,7 @@ class HomeLiveActivities extends HTMLElement {
     if (this.designerOpen) this.renderDesignerLayers();
     const json = this.find("json");
     if (json && !this.jsonBufferDirty) json.value = JSON.stringify(clean(this.draft), null, 2);
+    this.recordHistory();
   }
 }
 
@@ -2836,6 +3027,34 @@ const styles = `
     .designer-drop-end { grid-column: 1 / -1; }
     .designer-entry { align-items: flex-start; flex-direction: column; }
   }
+
+  .draft-history { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 16px 12px; }
+  .draft-history > button { padding: 6px 10px; min-height: 36px; font-size: 12px; gap: 5px; }
+  .draft-history > button ha-icon { --mdc-icon-size: 17px; }
+  .draft-history small { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .designer-heading-actions .draft-history { margin: 0; }
+  .designer-heading-actions .draft-history small { display: none; }
+  .colour-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .colour-value { font-size: 11px; font-weight: 500; color: var(--muted); padding: 3px 8px; border-radius: 6px; background: var(--raised); max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+  .swatch-field .swatches { gap: 2px; padding: 6px; border: 1px solid var(--soft-line); border-radius: 12px; background: var(--field); }
+  .swatch-field .swatch { position: relative; width: 34px; min-width: 34px; height: 34px; min-height: 34px; border-radius: 8px; }
+  .swatch-field .swatch::before { width: 24px; height: 24px; border-radius: 7px; }
+  .swatch-field .swatch[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .swatch-field .swatch[aria-pressed=true]::before { transform: scale(.8); box-shadow: none; }
+  .swatch-default::before { display: none; }
+  .swatch-default > span { color: var(--muted); font-size: 20px; font-weight: 400; }
+  .native-colour { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--raised); cursor: pointer; overflow: hidden; }
+  .native-colour input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-height: 0; cursor: pointer; padding: 0; }
+  .native-colour > span { pointer-events: none; display: flex; color: var(--accent); }
+  .native-colour ha-icon { --mdc-icon-size: 18px; }
+  .native-colour:focus-within { outline: 2px solid var(--accent); }
+  .colour-custom > summary { font-size: 11px; color: var(--muted); cursor: pointer; padding: 4px 0; }
+  .colour-custom input { margin-top: 6px; }
+  .bin-art-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; grid-column: 1 / -1; }
+  .bin-art-choice { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 8px 4px; border: 1px solid var(--soft-line); border-radius: 10px; background: var(--raised); }
+  .bin-art-choice img { height: 40px; width: 100%; object-fit: contain; }
+  .bin-art-choice span { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .bin-art-choice[aria-pressed=true] { border-color: var(--accent); background: var(--tint); }
 
   /* Phone chips */
   .condition-editor { display: grid; gap: 12px; min-width: 0; }
