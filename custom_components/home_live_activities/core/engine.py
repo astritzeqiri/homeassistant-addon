@@ -106,6 +106,8 @@ class Engine:
         self._save = save
         self._new_id = new_id
         self._lock = asyncio.Lock()
+        # Serialises live updates sent by action, so two calls for one tag start one activity.
+        self.live_lock = asyncio.Lock()
 
     # Registry -------------------------------------------------------------
 

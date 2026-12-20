@@ -296,6 +296,41 @@ async def test_core(config_path: Path):
             assert events()[before_dashboard:] == ["start", "end"]
             await admin_socket.socket.close()
 
+            # A Live Activity sent straight from the action, with a Companion app payload and no definition.
+            before_live = len(events())
+            started = await hass.services.async_call(DOMAIN, "send_notification", {
+                "device_id": "New iPhone", "title": "Washing Machine", "message": "Cycle started",
+                "data": {"tag": "washer_cycle", "live_update": True, "progress": 900, "progress_max": 3600,
+                         "chronometer": True, "when": 2700, "when_relative": True,
+                         "notification_icon": "mdi:washing-machine", "notification_icon_color": "#2196F3"}},
+                blocking=True, return_response=True)
+            assert started["sent"] == 1 and started["devices"][0]["action"] == "start", started
+            await wait_for(events, before_live + 1)
+            aps = transport.requests[-1]["body"]["aps"]
+            assert aps["attributes"]["template"] == "live_update" and aps["alert"]["title"] == "Washing Machine"
+            live = aps["content-state"]["view"]
+            assert [block["type"] for block in live["blocks"]] == ["header", "text", "progress", "timer"], live
+            assert live["blocks"][0]["symbol"] == "washer.fill" and live["blocks"][2]["value"] == 0.25
+            await phone("activity/associate", device_id=new["device_id"], lifecycle_id=aps["attributes"]["lifecycleID"],
+                        activitykit_id="fixture-live", token=UPDATE, state="active")
+            await hass.services.async_call(DOMAIN, "send_notification", {
+                "device_id": "New iPhone", "message": "Rinsing",
+                "data": {"tag": "washer_cycle", "live_update": True, "critical_text": "Rinse"}},
+                blocking=True, return_response=True)
+            await wait_for(events, before_live + 2)
+            assert view(transport.requests[-1])["blocks"][0] == {
+                "type": "header", "symbol": "house.fill", "title": "Washing Machine", "status": "Rinse"}
+            cleared = await hass.services.async_call(DOMAIN, "send_notification", {
+                "device_id": "New iPhone", "message": "clear_notification", "data": {"tag": "washer_cycle"}},
+                blocking=True, return_response=True)
+            assert cleared["devices"][0]["action"] == "end", cleared
+            await wait_for(events, before_live + 3)
+            assert events()[before_live:] == ["start", "update", "end"], events()
+            plain = await hass.services.async_call(DOMAIN, "send_notification", {
+                "device_id": "New iPhone", "message": "clear_notification", "tag": "never_started"},
+                blocking=True, return_response=True)
+            assert plain["devices"][0]["status"] == "not_running" and len(events()) == before_live + 3
+
             from custom_components.home_live_activities.diagnostics import async_get_config_entry_diagnostics
             diagnostics = json.dumps(await async_get_config_entry_diagnostics(hass, entry), default=str)
             for secret in (P2S, OLD_P2S, UPDATE, SECRET, owner.id, new["device_id"]):

@@ -14,9 +14,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from . import dashboard, provider_manager
-from .core import contract, notifications
+from .core import contract, live_updates, notifications
 from .core.contract import ContractError
 from .custom_runtime import DEFINITIONS_KEY
 from .proof import EndpointProofs
@@ -94,8 +95,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     async def send_notification(call: ServiceCall) -> dict[str, Any]:
         assert runtime.engine is not None
+        raw = dict(call.data)
+        if live_updates.wanted(raw):
+            # live_update: true or clear_notification, as with the Companion app: no definition needed.
+            try:
+                now = dt_util.utcnow()
+                return await live_updates.send(runtime.engine, live_updates.parse(raw, now), now)
+            except ContractError as err:
+                raise HomeAssistantError(f"{err.code}: {err}") from err
         try:
-            result = await runtime.engine.notify(notifications.parse(dict(call.data)))
+            result = await runtime.engine.notify(notifications.parse(raw))
         except ContractError as err:
             raise HomeAssistantError(f"{err.code}: {err}") from err
         if not result["sent"]:

@@ -150,7 +150,7 @@
     },
     "send_notification": {
       "name": "Send notification",
-      "description": "Send an ordinary notification to phones registered with the Home Live Activities app.",
+      "description": "Send an ordinary notification, or with live_update and a tag start or update a Live Activity, as with the Home Assistant Companion app. The message clear_notification with the tag ends it.",
       "fields": {
         "device_id": {
           "name": "Phones",
@@ -158,11 +158,11 @@
         },
         "message": {
           "name": "Message",
-          "description": "The notification text."
+          "description": "The notification text, or the Live Activity's main line. clear_notification ends the tag's Live Activity."
         },
         "title": {
           "name": "Title",
-          "description": "Bold first line."
+          "description": "Bold first line. A Live Activity keeps its title when an update leaves it out."
         },
         "subtitle": {
           "name": "Subtitle",
@@ -182,11 +182,55 @@
         },
         "tag": {
           "name": "Tag",
-          "description": "A newer notification with the same tag replaces the older one."
+          "description": "A newer notification with the same tag replaces the older one. For a Live Activity, the same tag updates it in place."
         },
         "url": {
           "name": "Open on tap",
           "description": "A Home Assistant path such as /lovelace/home, or an https:// link."
+        },
+        "live_update": {
+          "name": "Live Activity",
+          "description": "Start or update a Live Activity with this tag instead of sending a notification. No definition on the Live Activities dashboard is needed."
+        },
+        "critical_text": {
+          "name": "Status",
+          "description": "Short text at the top right of a Live Activity and in the Dynamic Island."
+        },
+        "progress": {
+          "name": "Progress",
+          "description": "Current value of the progress bar; shown with progress_max."
+        },
+        "progress_max": {
+          "name": "Progress maximum",
+          "description": "The value at which the progress bar is full."
+        },
+        "chronometer": {
+          "name": "Timer",
+          "description": "Show a timer counting down to when, or up from it if it has passed."
+        },
+        "when": {
+          "name": "When",
+          "description": "Unix time for the timer, or seconds from now with when_relative."
+        },
+        "when_relative": {
+          "name": "When is relative",
+          "description": "Read when as seconds from now."
+        },
+        "notification_icon": {
+          "name": "Icon",
+          "description": "An mdi: icon, shown as the closest SF Symbol, or an SF Symbol name."
+        },
+        "notification_icon_color": {
+          "name": "Icon colour",
+          "description": "Icon and accent colour, such as #2196F3."
+        },
+        "progress_bar_color": {
+          "name": "Progress bar colour",
+          "description": "Defaults to the icon colour."
+        },
+        "data": {
+          "name": "Companion app data",
+          "description": "The data: mapping of a Companion app notify call, pasted as is. Fields this app cannot show are ignored."
         }
       }
     }

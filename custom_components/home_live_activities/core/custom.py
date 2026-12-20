@@ -117,6 +117,10 @@ def _check_glance(raw: Any, where: str) -> None:
         raise ContractError("invalid_field", f"{where} may set symbol, text, progress, timer (with end, start and up) and color")
 
 
+# The template of Live Activities that send_notification starts without a definition (core/live_updates.py).
+RESERVED_ID = "live_update"
+
+
 def validate_definition(raw: Any) -> dict[str, Any]:
     """Check one activity definition and return its stored form with defaults.
 
@@ -130,6 +134,8 @@ def validate_definition(raw: Any) -> dict[str, Any]:
     ident = raw.get("id")
     if not isinstance(ident, str) or not contract.TEMPLATE_ID_PATTERN.match(ident):
         raise ContractError("invalid_field", "id must be a lowercase identifier such as washer")
+    if ident == RESERVED_ID:
+        raise ContractError("invalid_field", f"id {RESERVED_ID} is used by Live Activities sent from actions")
     where = _where(ident)
     definition = {
         "id": ident, "name": raw.get("name", ident), "enabled": raw.get("enabled", True),

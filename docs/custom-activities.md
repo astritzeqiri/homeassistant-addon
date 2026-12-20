@@ -103,6 +103,53 @@ data:
 
 `device_id` can be a phone name, a device ID, a list of either, or `all`. Optional fields are `subtitle`, `sound`, `interruption_level` (`active` or `passive`), `group`, `tag` and `url`. A path in `url` opens on the Home Assistant that sent the notification. The phone must allow notifications in iOS and have reported its notification token. The action returns each phone's result. APNs acceptance is not proof that the phone displayed the notification.
 
+## Live Activities from an action
+
+You can send a Live Activity from a script or automation without defining it on the dashboard. This works the same way as the Home Assistant Companion app's Live Activities: `send_notification` with `live_update: true` and a `tag` starts one. Sending again with the same tag updates it, and `message: clear_notification` with the tag ends it. The fields can sit in a nested `data:` mapping, so a Companion app `notify.mobile_app_*` payload can be pasted as is. Only the action name and `device_id` change. [Companion app Live Activities](https://companion.home-assistant.io/docs/notifications/live-activities)
+
+```yaml
+action: home_live_activities.send_notification
+data:
+  device_id: Kitchen iPhone
+  title: Washing Machine
+  message: Cycle started
+  data:
+    tag: washer_cycle
+    live_update: true
+    progress: 900
+    progress_max: 3600
+    chronometer: true
+    when: 2700
+    when_relative: true
+    notification_icon: mdi:washing-machine
+    notification_icon_color: "#2196F3"
+```
+
+```yaml
+action: home_live_activities.send_notification
+data:
+  device_id: Kitchen iPhone
+  message: clear_notification
+  data:
+    tag: washer_cycle
+```
+
+| Field | Shown as |
+| --- | --- |
+| `title` | The header title. An update without a title keeps the current one. |
+| `message` | A line of text under the header. |
+| `critical_text` | The header status, top right. Without progress or a timer, it also appears in the Dynamic Island. |
+| `progress`, `progress_max` | A progress bar with its percentage, also shown in the Dynamic Island. |
+| `chronometer`, `when`, `when_relative` | A timer that counts down to `when`, or counts up from it if it has passed. `when` is a Unix time, or seconds from now with `when_relative`. The timer runs on the phone. |
+| `notification_icon` | The header symbol. Common `mdi:` icons map to the closest SF Symbol. Others show a house. An SF Symbol name such as `washer.fill` is also accepted. |
+| `notification_icon_color`, `color` | The icon and accent colour: `#RRGGBB`, `#RGB` or a colour name. |
+| `progress_bar_color` | The bar colour. Defaults to the icon colour. |
+| `url` | Opened when the activity is tapped. |
+
+Each send replaces what the activity shows, apart from the kept title. Other Companion app and Android fields are accepted but have no effect, and the result lists them under `ignored`. They include `background_color`, `text_color`, `progress_bar_direction`, `relevance_score`, `silent`, `alert_once` and `sticky`. Updates already go out at low priority, as `silent` does in the Companion app. The result gives each phone's action (`start`, `update` or `end`) and its delivery status. `clear_notification` for a tag with nothing running reports `not_running` and sends nothing.
+
+A phone that cannot show Live Activities is skipped. Its start is not kept for later. This happens when Live Activities are off or the app is too old. A start that waits for the phone's push-to-start token is kept until the token arrives, and is not counted as sent. Activities started this way have no buttons and are not listed on the dashboard. **Show again** in the app cannot restore them. Apple's 8-hour limit and push budget still apply. The ID `live_update` is reserved for these activities.
+
 The iPhone app asks for notification permission and uploads its device token after registration. Older app builds show **App update needed** until they are updated.
 
 ## Activity fields

@@ -44,5 +44,16 @@ send_notification:
     group: {example: laundry, selector: {text: {}}}
     tag: {example: washer-done, selector: {text: {}}}
     url: {example: /lovelace/laundry, selector: {text: {}}}
+    live_update: {example: true, selector: {boolean: {}}}
+    critical_text: {example: "45%", selector: {text: {}}}
+    progress: {example: 45, selector: {number: {min: 0, max: 1000000, mode: box}}}
+    progress_max: {example: 100, selector: {number: {min: 1, max: 1000000, mode: box}}}
+    chronometer: {selector: {boolean: {}}}
+    when: {example: 2700, selector: {number: {min: 0, max: 99999999999, mode: box}}}
+    when_relative: {selector: {boolean: {}}}
+    notification_icon: {example: "mdi:washing-machine", selector: {icon: {}}}
+    notification_icon_color: {example: "#2196F3", selector: {text: {}}}
+    progress_bar_color: {example: "#2196F3", selector: {text: {}}}
+    data: {selector: {object: {}}}
 reload:
 list_activities:
