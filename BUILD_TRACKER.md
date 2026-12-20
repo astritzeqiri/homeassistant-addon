@@ -1,5 +1,15 @@
 # Home Assistant Live Activities build tracker
 
+## Compact tile redesign and Lock Screen colors — TestFlight build 9 uploaded
+
+Build 8 shrank the tile card mechanically and looked bad in the simulator: 24 pt bin pictures, an empty reserved title line, a 17 pt gap under the button (`.frame(maxHeight:)` stretched the card to its limit, so the real activity was always 160 pt tall), and on 3x screens `ViewThatFits` fell back to the tiniest layout over sub-pixel rounding and offset it. Build 9 picks the layout with a first-fit `Layout` that measures each variant's natural height and gives the chosen one exactly that height; the others get zero size and are clipped. VoiceOver reads one full layout via `accessibilityRepresentation`. The compact layout keeps 34 pt pictures (30 pt expanded), the full header and centred tile titles; one or two tiles put the picture beside the title and subtitle. The Lock Screen background tint now uses the card's own colour scheme: the dynamic UIColor tint could resolve light while text was dark-scheme white, which made the text unreadable in light mode.
+
+- [x] Xcode 27.2, iPhone 17 Pro Simulator (iOS 26.5): all 29 Swift tests passed, including a new test that renders 1–4 bins on the Lock Screen and expanded at 3x, checks each fits in 160 pt, and saves PNGs; the 1–4 bin renders were reviewed by eye.
+- [x] Simulator: Demo Bins preview (Lock Screen and Expanded) and the real Lock Screen Live Activity checked in light and dark mode; the accessibility tree lists each bin and the button once.
+- [x] Build 9 in commit `3ec7e0e` (pushed to `main`). Signed Release archive at `build/HomeAssistantAddon-9.xcarchive`; `xcodebuild -exportArchive` with a scratch `destination: upload` copy reported **Upload succeeded** and **EXPORT SUCCEEDED**.
+- [ ] Confirm build 9 shows as Testing in App Store Connect.
+- [ ] Verify the real waste activity on a signed device.
+
 ## Live Activity 160 pt fit — TestFlight build 8 testing
 
 iOS may cut off a Live Activity taller than 160 pt. Cards with tiles now try up to three layouts with `ViewThatFits`, from roomiest to most compact. The compact layouts use smaller headers, tile images and spacing, and merge the stale and feedback lines. Only the most compact layout limits text growth, to `xxLarge`. Tiles and headers keep their full VoiceOver labels. No integration change, so integration 0.8.0 remains the latest release.
