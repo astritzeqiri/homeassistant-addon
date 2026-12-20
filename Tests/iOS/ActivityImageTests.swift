@@ -6,6 +6,71 @@ import UIKit
 
 @MainActor
 struct ActivityImageTests {
+    @Test func dashboardTestActivityFitsWithoutClippingItsContent() throws {
+        // Same six blocks as dashboard.test_live_payload, including its final action.
+        let data = Data(#"{"schemaVersion":2,"view":{"template":"live_update","blocks":[{"type":"header","title":"Test Live Activity","subtitle":"Ends on its own in two minutes","symbol":"house.fill","status":"Test"},{"type":"text","text":"Sent from the Live Activities dashboard"},{"type":"progress","value":0.5,"text":"50%"},{"type":"timer","end":1893456120},{"type":"rows","items":[{"label":"Sent by","value":"Dashboard","symbol":"iphone"}]},{"type":"buttons","items":[{"id":"HOME_LIVE_ACTIVITIES_TEST","label":"Press me"}]}]}}"#.utf8)
+        var view = try JSONDecoder().decode(HomeActivity.ContentState.self, from: data).view
+        view.blocks[3] = .timer(.init(end: .now.addingTimeInterval(120)))
+        for width in [320.0, 358.0, 371.0, 408.0] {
+            for expanded in [false, true] {
+                for largeText in [false, true] {
+                    let card = ActivityCard(view: view, expanded: expanded)
+                    // Measure natural content, before FirstFitLayout can cap the height.
+                    let heights = try [0, 1, 2].map { density in
+                        let renderer = ImageRenderer(content: card.content(density: density)
+                            .padding(.horizontal, expanded ? 19 : 14)
+                            .padding(.top, expanded ? 21 : 14).padding(.bottom, 14)
+                            .frame(width: width)
+                            .environment(\.dynamicTypeSize, largeText ? .xxxLarge : .large))
+                        return try #require(renderer.uiImage).size.height
+                    }
+                    #expect(heights.min()! <= 160,
+                            "Dashboard test at \(width) pt, expanded \(expanded), large text \(largeText): \(heights)")
+                }
+            }
+        }
+        for expanded in [false, true] {
+            let renderer = ImageRenderer(content: ActivityCard(view: view, expanded: expanded)
+                .padding(.horizontal, expanded ? 19 : 14)
+                .padding(.top, expanded ? 21 : 14).padding(.bottom, 14)
+                .frame(width: 371).background(ActivityPalette.panel(.dark))
+                .environment(\.colorScheme, .dark))
+            renderer.scale = 3
+            let image = try #require(renderer.uiImage)
+            #expect(image.size.height <= 160)
+            let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("dashboard-test-\(expanded ? "expanded" : "lock").png")
+            try #require(image.pngData()).write(to: destination)
+        }
+    }
+
+    @Test func vacuumSummaryFitsWithinBudget() throws {
+        let data = Data(#"{"schemaVersion":2,"view":{"template":"vacuum","blocks":[{"type":"header","title":"Roborock Saros 10R","subtitle":"Cycle in progress","symbol":"house.fill","status":"Running"},{"type":"progress","value":0.68,"label":"Cleaning progress"},{"type":"rows","items":[{"label":"Battery","value":"86%"},{"label":"Cleaned area","value":"48 m²"},{"label":"Cleaning time","value":"24 min"},{"label":"Current room","value":"Kitchen"}]},{"type":"text","text":"32 min left","style":"caption","color":"red"},{"type":"buttons","items":[{"id":"pause","label":"Pause"},{"id":"resume","label":"Resume","style":"prominent"},{"id":"return","label":"Return to dock"}]}]}}"#.utf8)
+        var view = try JSONDecoder().decode(HomeActivity.ContentState.self, from: data).view
+        let full = ActivityCard(view: view)
+        let fullHeights = try [0, 1, 2].map { density in
+            try #require(ImageRenderer(content: full.content(density: density).padding(14).frame(width: 371)).uiImage).size.height
+        }
+        // A shorter summary with two rows leaves room for the controls.
+        if case .rows(let rows) = view.blocks[2] {
+            view.blocks[2] = .rows(.init(items: Array(rows.items.prefix(2))))
+        }
+        for width in [320.0, 371.0, 408.0] {
+            for expanded in [false, true] {
+                let card = ActivityCard(view: view, expanded: expanded)
+                let heights = try [0, 1, 2].map { density in
+                    try #require(ImageRenderer(content: card.content(density: density)
+                        .padding(.horizontal, expanded ? 19 : 14)
+                        .padding(.top, expanded ? 21 : 14).padding(.bottom, 14).frame(width: width)).uiImage).size.height
+                }
+                #expect(heights.min()! <= 160, "Vacuum summary at \(width) pt, expanded \(expanded): \(heights)")
+                if width == 371, !expanded {
+                    #expect(heights.min()! < fullHeights.min()!)
+                }
+            }
+        }
+    }
+
     @Test func dashboardArtworkIsBundledAtPresentationSize() throws {
         #expect(ActivityImages.builtins.count == 4)
         for path in ActivityImages.builtins.keys {

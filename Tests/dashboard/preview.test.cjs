@@ -66,3 +66,65 @@ test('printer progress, nested columns and a fully templated layout have usable 
   assert.equal(content.blocks[2].value, 0.68);
   assert.equal(context.demo({ name: 'Custom', blocks: '{{ layout }}' }, now).content.blocks.length, 3);
 });
+
+test('preview presentation budget matches the integration and native card insets', () => {
+  const policy = vm.runInContext('presentationPolicy', context);
+  const python = fs.readFileSync('custom_components/home_live_activities/core/view.py', 'utf8');
+  const swift = fs.readFileSync('Shared/ActivityPresentation.swift', 'utf8');
+  for (const key of ['max_height', 'lock_padding', 'expanded_insets', 'densities']) {
+    assert.match(python, new RegExp(`"${key}": ${policy[key]}\\b`));
+  }
+  assert.match(swift, new RegExp(`FirstFitLayout\\(limit: expanded \\? ${policy.max_height - policy.expanded_insets} : ${policy.max_height - 2 * policy.lock_padding}\\)`));
+});
+test('compact preview keeps progress, countdown and final actions without mutating server content', () => {
+  const panel = Object.create(context.Panel.prototype);
+  const blocks = [
+    { type: 'header', title: 'Test Live Activity', subtitle: 'Ends on its own in two minutes' },
+    { type: 'progress', value: .5, text: '50%' },
+    { type: 'timer', end: '2026-12-20T12:02:00Z' },
+    { type: 'rows', items: [{ label: 'Sent by', value: 'Dashboard' }] },
+    { type: 'buttons', items: [{ id: 'test', label: 'Press me' }] },
+  ];
+  const before = JSON.stringify(blocks);
+  for (const density of [0, 1, 2]) {
+    const html = panel.previewBlocks(blocks, '#74b4ff', density);
+    assert.match(html, /Press me/);
+    assert.match(html, /Sent by/);
+    assert.equal((html.match(/pv-timer/g) || []).length, 1);
+    assert.equal(html.includes('pv-work'), density > 0);
+    assert.equal(html.includes('pv-progress-inline'), density > 0);
+    assert.equal(JSON.stringify(blocks), before);
+  }
+});
+
+test('phone test sends the displayed live or demo snapshot without rendering again', async () => {
+  for (const mode of ['live', 'demo']) {
+    const panel = Object.create(context.Panel.prototype);
+    const shown = mode === 'demo' ? context.demo(definition, now).content
+      : { template: 'irrigation', blocks: [{ type: 'header', title: 'Idle live data' }] };
+    const before = JSON.stringify(shown);
+    const nodes = { 'test-run': {}, 'test-run-note': { classList: { remove() {} } } };
+    const requests = [];
+    Object.assign(panel, { selected: 'irrigation', previewMode: mode, previewResult: { content: shown },
+      find: (id) => nodes[id], renderOverview() {}, renderPhones() {}, updateSaveState() {},
+      async request(command, data) {
+        requests.push({ command, data });
+        return { result: { devices: [] }, devices: [] };
+      } });
+    await panel.testRun();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].command, 'test_activity');
+    assert.equal(requests[0].data.activity_id, 'irrigation');
+    assert.deepEqual(JSON.parse(JSON.stringify(requests[0].data.content)), { ...JSON.parse(before), template: 'irrigation' });
+    assert.equal(JSON.stringify(shown), before);
+    assert.notEqual(requests[0].data.content.blocks, shown.blocks);
+  }
+});
+
+test('phone test waits for a valid current preview and saved recipients', async () => {
+  for (const state of [{ previewResult: null }, { dirty: true, previewResult: { content: {} } }]) {
+    const panel = Object.create(context.Panel.prototype);
+    Object.assign(panel, { find: () => ({}), request() { throw new Error('must not send'); }, ...state });
+    await panel.testRun();
+  }
+});

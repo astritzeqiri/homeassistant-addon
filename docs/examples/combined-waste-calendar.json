@@ -1,0 +1,64 @@
+{
+  "id": "waste",
+  "name": "Waste collection",
+  "enabled": true,
+  "devices": "all",
+  "active": "{% set t = now().strftime('%H:%M') %}{{ \"15:00\" <= t < \"23:00\" and (events | selectattr('days', 'eq', 1) | unique(attribute='calendar') | list) | count > 0 }}",
+  "accent": "orange",
+  "url": "/calendar",
+  "blocks": [
+    {
+      "type": "header",
+      "symbol": "trash",
+      "title": "Waste collection",
+      "status": "{% set upcoming = events | selectattr('days', 'gt', 0) | list %}{% set next = upcoming | first | default(none) %}{{ 'Prepared' if run.get('done') else 'Tomorrow' if next and next.days == 1 else next.date if next else 'No upcoming collection' }}",
+      "color": "{{ 'green' if run.get('done') else 'orange' }}"
+    },
+    {
+      "type": "tiles",
+      "items": "{% set upcoming = events | selectattr('days', 'gt', 0) | list %}{% set next = upcoming | first | default(none) %}{% set ns = namespace(items=[], summary='') %}{% if next %}{% for event in upcoming if event.date == next.date %}{% set ns.summary = ns.summary ~ ' ' ~ (event.summary | lower) %}{% endfor %}{% if \"bio waste\" in ns.summary or \"biološki\" in ns.summary %}{% set ns.items = ns.items + [{\"title\":\"Bio waste\",\"symbol\":\"leaf.fill\",\"color\":\"brown\",\"image\":\"/local/waste/bio.png\",\"subtitle\":next.date}] %}{% endif %}{% if \"other waste\" in ns.summary or \"ostali odpadki\" in ns.summary %}{% set ns.items = ns.items + [{\"title\":\"Other waste\",\"symbol\":\"trash.fill\",\"color\":\"black\",\"image\":\"/local/waste/other-waste.png\",\"subtitle\":next.date}] %}{% endif %}{% if \"paper\" in ns.summary or \"papir\" in ns.summary %}{% set ns.items = ns.items + [{\"title\":\"Paper\",\"symbol\":\"newspaper.fill\",\"color\":\"green\",\"image\":\"/local/waste/paper.png\",\"subtitle\":next.date}] %}{% endif %}{% if \"mixed packaging\" in ns.summary or \"mešana embalaža\" in ns.summary %}{% set ns.items = ns.items + [{\"title\":\"Mixed packaging\",\"symbol\":\"shippingbox.fill\",\"color\":\"yellow\",\"image\":\"/local/waste/packaging.png\",\"subtitle\":next.date}] %}{% endif %}{% if ns.items | count == 0 %}{% set ns.items = [dict(title=next.summary[:40], symbol='trash.fill', subtitle=next.date)] %}{% endif %}{% endif %}{{ ns.items }}"
+    },
+    {
+      "type": "text",
+      "style": "caption",
+      "color": "secondary",
+      "text": "{% set upcoming = events | selectattr('days', 'gt', 0) | list %}{% set next = upcoming | first | default(none) %}{{ 'Bins are out' if run.get('done') else 'Put out tonight · Ready by 06:00' if next and next.days == 1 else 'Next collection · Ready by 06:00' if next else 'No upcoming collection' }}"
+    },
+    {
+      "type": "buttons",
+      "visible": "{% set upcoming = events | selectattr('days', 'gt', 0) | list %}{% set next = upcoming | first | default(none) %}{{ next is not none and next.days == 1 and not run.get('done') }}",
+      "items": [
+        {
+          "id": "done",
+          "label": "Bins are out",
+          "symbol": "checkmark",
+          "style": "prominent"
+        }
+      ]
+    }
+  ],
+  "compact": {
+    "leading": {
+      "symbol": "trash.fill"
+    },
+    "trailing": {
+      "text": "{% set upcoming = events | selectattr('days', 'gt', 0) | list %}{% set next = upcoming | first | default(none) %}{{ 'Ready' if run.get('done') else 'Tomorrow' if next and next.days == 1 else next.date if next else 'No pickup' }}"
+    }
+  },
+  "actions": {
+    "done": {
+      "set": {
+        "done": true
+      }
+    }
+  },
+  "calendars": [
+    {
+      "entity_id": "calendar.waste_collection"
+    }
+  ],
+  "calendar_days": 31,
+  "max_hours": 8,
+  "min_update_seconds": 60,
+  "dismissal": "immediate"
+}

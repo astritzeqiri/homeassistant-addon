@@ -34,4 +34,27 @@ struct HANavigationTests {
         }
         #expect(HANavigation(link: nil, origins: [origin]) == nil)
     }
+
+    @Test func sendingHomeIsSelectedWithoutChangingTheWebFallback() throws {
+        let destination = try #require(HANavigation(
+            link: "/lovelace/1?view=next%20week#bins", origins: [origin], serverName: "Test Home & Annex"))
+        #expect(destination.url.absoluteString == "homeassistant://navigate/lovelace/1?view=next%20week&server=Test%20Home%20%26%20Annex#bins")
+        #expect(destination.fallbackURL?.absoluteString == "https://home.example.org:8123/lovelace/1?view=next%20week#bins")
+        let plain = try #require(HANavigation(link: "/lovelace/1", origins: [origin], serverName: "Test Home"))
+        #expect(plain.url.absoluteString == "homeassistant://navigate/lovelace/1?server=Test%20Home")
+        let absolute = try #require(HANavigation(
+            link: "https://home.example.org:8123/lovelace/1", origins: [origin], serverName: "Test Home"))
+        #expect(absolute.url == plain.url)
+    }
+
+    @Test func explicitServerSelectionWinsAndExternalLinksStayUnchanged() throws {
+        for link in ["/lovelace/1?server=Other%20Home", "homeassistant://navigate/lovelace/1?server=Other%20Home"] {
+            let destination = try #require(HANavigation(link: link, origins: [origin], serverName: "Test Home"))
+            #expect(destination.url.absoluteString == "homeassistant://navigate/lovelace/1?server=Other%20Home")
+        }
+        let external = try #require(HANavigation(link: "https://other.example.org/page", origins: [origin], serverName: "Test Home"))
+        #expect(external.url.absoluteString == "https://other.example.org/page")
+        let unknown = try #require(HANavigation(link: "/lovelace/1", origins: [origin], serverName: "  "))
+        #expect(unknown.url.absoluteString == "homeassistant://navigate/lovelace/1")
+    }
 }

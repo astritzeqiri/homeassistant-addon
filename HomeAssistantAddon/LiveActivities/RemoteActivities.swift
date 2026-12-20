@@ -270,12 +270,13 @@ final class RemoteActivities {
 
     /// Resolve the configured page using the sending installation, then hand HA pages to Companion.
     func destination(installation: String?, link: String?) -> HANavigation? {
-        let endpoints = installation.flatMap(profile(forInstallation:))?.orderedEndpoints ?? []
+        let profile = installation.flatMap(profile(forInstallation:))
+        let endpoints = profile?.orderedEndpoints ?? []
         let preferred = endpoints.first(where: { !$0.needsSignIn }) ?? endpoints.first
         let origins = preferred.map { selected in
             [selected.origin] + endpoints.filter { $0.id != selected.id }.map(\.origin)
         } ?? []
-        return HANavigation(link: link, origins: origins)
+        return HANavigation(link: link, origins: origins, serverName: profile?.name)
     }
 
     func setNotificationToken(_ token: String?) async {

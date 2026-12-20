@@ -397,6 +397,8 @@ def truthy(value: Any) -> bool | None:
 class Rendered:
     content: dict[str, Any] | None
     warnings: list[str] = field(default_factory=list)
+    # Preview-only provenance; never included in the ActivityKit content or stored definition.
+    block_paths: list[str | None] = field(default_factory=list)
 
 
 class _Builder:
@@ -593,15 +595,19 @@ def build_content(definition: dict[str, Any], values: dict[str, Any], zone: Zone
     if not isinstance(raw_blocks, list):
         builder.warn("blocks", "did not render to a list")
         raw_blocks = []
-    blocks = [block for index, raw in enumerate(raw_blocks)
-              if (block := builder.block(raw, f"blocks[{index}]")) is not None][: view.MAX_BLOCKS]
+    indexed = [(index, block) for index, raw in enumerate(raw_blocks)
+               if (block := builder.block(raw, f"blocks[{index}]")) is not None][: view.MAX_BLOCKS]
+    blocks = [block for _, block in indexed]
     seen: set[str] = set()
     for block in blocks:
         if block["type"] == "buttons":
             block["items"] = [item for item in block["items"] if not (item["id"] in seen or seen.add(item["id"]))]
     blocks = [block for block in blocks if block["type"] != "buttons" or block["items"]]
+    paths = [f"blocks.{index}" if isinstance(definition["blocks"], list) else None
+             for index, block in indexed if block["type"] != "buttons" or block["items"]]
     if not blocks:
         blocks = [{"type": "header", "title": _clean(definition["name"], TEXT_LIMITS["title"])}]
+        paths = [None]
     content["blocks"] = blocks
     compact = {slot: glance for slot, raw in (values.get("compact") or {}).items()
                if slot in view.GLANCE_SLOTS and (glance := builder.glance(raw, f"compact.{slot}")) is not None}
@@ -612,10 +618,11 @@ def build_content(definition: dict[str, Any], values: dict[str, Any], zone: Zone
         try:
             parsed = contract.parse_content(content)
             contract.check_activity_size(attrs, contract.content_state(parsed))
-            return Rendered(parsed, builder.warnings)
+            return Rendered(parsed, builder.warnings, paths)
         except ContractError as err:
             if err.code == "payload_too_large" and len(content["blocks"]) > 1:
                 content["blocks"] = content["blocks"][:-1]
+                paths = paths[:-1]
                 builder.warn("blocks", "the last block did not fit in 4 KB")
                 continue
             return Rendered(None, builder.warnings + [str(err)])

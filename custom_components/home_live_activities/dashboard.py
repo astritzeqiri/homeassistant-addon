@@ -99,6 +99,7 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
         "max_activities": custom.MAX_DEFINITIONS,
         "layout": {
             "version": view.LAYOUT_VERSION,
+            "presentation": view.PRESENTATION,
             "blocks": {kind: sorted(fields) for kind, fields in view.FIELDS.items()},
             "item_fields": {kind: sorted(fields) for kind, fields in view.ITEM_FIELDS.items()},
             "column_types": view.COLUMN_TYPES,
@@ -274,14 +275,15 @@ async def test_live_activity(hass: HomeAssistant, connection: websocket_api.Acti
 @websocket_api.websocket_command({
     probatio.Required("type"): f"{DOMAIN}/dashboard/test_activity",
     probatio.Required("activity_id"): probatio.All(str, probatio.Length(min=1, max=32)),
+    probatio.Optional("content"): dict,
 })
 @websocket_api.require_admin
 @websocket_api.async_response
 async def test_activity(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Show a saved activity on its phones for two minutes, whatever its condition says."""
+    """Show the selected preview on saved phones for two minutes, ignoring its condition."""
     if runtime := _runtime(hass, connection, msg):
         try:
-            result = await runtime.custom.test_run(msg["activity_id"])
+            result = await runtime.custom.test_run(msg["activity_id"], msg.get("content"))
         except contract.ContractError as err:
             connection.send_error(msg["id"], err.code, str(err))
             return

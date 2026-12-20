@@ -260,6 +260,7 @@ async def test_core(config_path: Path):
             before_services = len(events())
             rendered = await action("preview_activity", {"definition": {**draft, "enabled": True}})
             assert "content" in rendered and "warnings" in rendered and "variables" in rendered
+            assert rendered["presentation"]["max_height"] == 160
             assert not any(item["id"] == draft["id"] for item in (await action("list_activities", {}))["activities"])
             assert len(events()) == before_services, "preview neither saves nor dispatches"
             for name, data in (("preview_activity", {"definition": {**draft, "active": "{{ }}"}}),
@@ -313,6 +314,11 @@ async def test_core(config_path: Path):
             assert "sensor.dryer" in (await admin_socket("dashboard/entities"))["result"]
             preview = (await admin_socket("dashboard/preview", definition=definition))["result"]
             assert preview["active"] and preview["content"]["blocks"][0]["status"] == "Running", preview
+            assert preview["block_paths"][0] == "blocks.0", preview
+            assert len(preview["block_paths"]) == len(preview["content"]["blocks"]), preview
+            assert preview["presentation"] == {
+                "max_height": 160, "lock_padding": 14, "expanded_insets": 35, "max_blocks": 8, "densities": 3,
+            }, preview
             assert preview["content"]["blocks"][-1]["items"][0]["image"] == "/local/waste/bio.png", preview
             assert len(events()) == before_dashboard, "preview never dispatches"
             invalid = await admin_socket("dashboard/edit", **{**edit, "definition": {**definition, "active": "{{ }}"}})
@@ -356,12 +362,30 @@ async def test_core(config_path: Path):
             assert denied["error"]["code"] == "unauthorized", denied
             sys.modules["custom_components.home_live_activities.core.custom"].TEST_SECONDS = 2
             run_key = next(item["run"] for item in persisted["activities"] if item["id"] == "dryer")
-            tested = (await admin_socket("dashboard/test_activity", activity_id="dryer"))["result"]
+            preview_content = {"template": "dryer", "accent": "orange", "blocks": [
+                {"type": "header", "title": "Preview bins", "status": "Sample"},
+                {"type": "tiles", "items": [
+                    {"title": "Bio waste", "image": "/local/waste/bio.png", "symbol": "leaf.fill"},
+                    {"title": "Paper", "image": "/local/waste/paper.png", "symbol": "newspaper.fill"},
+                ]},
+                {"type": "buttons", "items": [{"id": "done", "label": "Bins are out"}]},
+            ]}
+            tested = (await admin_socket("dashboard/test_activity", activity_id="dryer",
+                                         content=preview_content))["result"]
             assert ":test-" in tested["result"]["key"] and tested["result"]["seconds"] == 2, tested["result"]
             assert [item["device_id"] for item in tested["result"]["devices"]] == [new["device_id"]], tested["result"]
             await wait_for(events, before_dashboard + 2)
             assert events()[before_dashboard:] == ["start", "start"], events()
             assert transport.requests[-1]["body"]["aps"]["attributes"]["template"] == "dryer"
+            assert view(transport.requests[-1]) == preview_content, view(transport.requests[-1])
+            count = len(transport.requests)
+            malformed = await admin_socket("dashboard/test_activity", activity_id="dryer",
+                                           content={"template": "dryer", "blocks": [{"type": "tiles", "items": "bad"}]})
+            assert malformed["error"]["code"] == "invalid_field", malformed
+            wrong_activity = await admin_socket("dashboard/test_activity", activity_id="dryer",
+                                                content={**preview_content, "template": "other"})
+            assert wrong_activity["error"]["code"] == "invalid_field", wrong_activity
+            assert len(transport.requests) == count, "invalid previews must not dispatch"
             missing = await admin_socket("dashboard/test_activity", activity_id="nothing")
             assert missing["error"]["code"] == "not_found", missing
             await asyncio.sleep(3)
@@ -372,6 +396,8 @@ async def test_core(config_path: Path):
             assert ended and all(phase not in ("starting", "active") for phase in ended), ended
             after = (await admin_socket("dashboard/read"))["result"]
             assert next(item["run"] for item in after["activities"] if item["id"] == "dryer") == run_key
+            legacy = await admin_socket("dashboard/test_activity", activity_id="dryer")
+            assert legacy["success"], legacy
             before_delete = len(events())
             await action("save_activity", {"activity_id": "dryer", "expected": current, "definition": None})
             deleted = (await admin_socket("dashboard/read"))["result"]

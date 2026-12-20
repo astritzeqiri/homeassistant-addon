@@ -1,0 +1,127 @@
+// Isolated browser layout checks. Run with node; CHROME_BIN can select another Chromium binary.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hla-layout-'));
+const chrome = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+async function checkLayout() {
+  const assert = (ok, text) => { if (!ok) throw Error(text); };
+  const panel = document.querySelector('home-live-activities');
+  panel.refresh = () => {};
+  panel.loadEntities = () => {};
+  panel.initialize();
+  panel.data = { activities: [], devices: [], layout: { max_blocks: 8,
+    max_items: { rows: 6, tiles: 4, buttons: 3, columns: 3 },
+    text_styles: ['body', 'caption', 'headline', 'title'], column_types: ['header', 'text', 'progress', 'timer', 'rows'] } };
+  const definition = { id: 'vacuum', name: 'Vacuum', enabled: false, devices: 'all', active: false,
+    blocks: [{ type: 'header', title: 'Vacuum' }] };
+  const vacuum = { accent: 'blue', blocks: [
+    { type: 'header', symbol: 'house.fill', title: 'Roborock Saros 10R', subtitle: 'Cycle in progress', status: 'Running' },
+    { type: 'progress', value: .68, label: 'Cleaning progress' },
+    { type: 'rows', items: [{ label: 'Battery', value: '86%' }, { label: 'Cleaned area', value: '48 m²' },
+      { label: 'Cleaning time', value: '24 min' }, { label: 'Current room', value: 'Kitchen' }] },
+    { type: 'text', text: '32 min left', style: 'caption', color: 'red' },
+    { type: 'buttons', items: [{ id: 'pause', label: 'Pause' }, { id: 'resume', label: 'Resume', style: 'prominent' },
+      { id: 'return', label: 'Return to dock' }] },
+  ] };
+  const test = { blocks: [
+    { type: 'header', symbol: 'house.fill', title: 'Test Live Activity', subtitle: 'Ends on its own in two minutes', status: 'Test' },
+    { type: 'text', text: 'Sent from the Live Activities dashboard' },
+    { type: 'progress', value: .5, text: '50%' }, { type: 'timer', end: new Date(Date.now() + 120000).toISOString() },
+    { type: 'rows', items: [{ symbol: 'iphone', label: 'Sent by', value: 'Dashboard' }] },
+    { type: 'buttons', items: [{ id: 'test', label: 'Press me' }] },
+  ] };
+  panel.request = async () => ({ active: true, content: vacuum, warnings: [], variables: { events: [] } });
+  panel.renderEditor({ name: 'Vacuum', enabled: false, source: 'dashboard', definition, status: { state: 'idle', devices: {} } });
+  await panel.preview();
+  const get = id => panel.shadowRoot.getElementById(id);
+  const before = JSON.stringify(vacuum);
+  const checks = [];
+  for (const width of ['320', '371', '408']) for (const surface of ['lock', 'expanded']) for (const text of ['normal', 'large']) {
+    get('preview-width').value = width;
+    get('preview-surface').value = surface;
+    get('preview-text').value = text;
+    const fit = panel.fitPreview();
+    const card = panel.shadowRoot.querySelector('.live-card');
+    const zoom = Number(panel.shadowRoot.querySelector('.phone').style.zoom);
+    assert(card.getBoundingClientRect().height <= 160 * zoom + 1, 'System height budget');
+    assert(panel.shadowRoot.querySelectorAll('.pv-content:not([hidden])').length === 1, 'Only selected density is visible');
+    assert(fit.overflow || fit.height <= 160.5, 'Fit or explicit overflow');
+    assert(get('preview-fit').textContent.includes(fit.overflow ? 'Too much content' : 'layout'), 'Fit result visible');
+    checks.push({ width, surface, text, ...fit });
+  }
+  assert(JSON.stringify(vacuum) === before, 'Server content is immutable');
+  assert(JSON.parse(get('payload').textContent).blocks[2].items.length === 4, 'Server data is retained');
+  panel.renderPreview({ content: { blocks: Array.from({ length: 8 }, () => ({ type: 'text', style: 'title',
+    text: 'This much long text cannot fit into a small Live Activity card' })) } });
+  assert(panel.fitPreview().overflow, 'Oversized layout reports overflow');
+  get('preview-text').value = 'normal';
+  for (const surface of ['lock', 'expanded']) {
+    get('preview-surface').value = surface;
+    panel.renderPreview({ content: test });
+    assert(!panel.fitPreview().overflow, 'Dashboard test fits');
+    const visible = panel.shadowRoot.querySelector('.pv-content:not([hidden])');
+    assert(visible.textContent.includes('Press me') && visible.textContent.includes('Dashboard'), 'Final action and row retained');
+    const shorter = structuredClone(vacuum);
+    shorter.blocks[2].items = shorter.blocks[2].items.slice(0, 2);
+    panel.renderPreview({ content: shorter });
+    assert(!panel.fitPreview().overflow, 'Two-row vacuum summary fits');
+  }
+  get('preview-surface').value = 'lock';
+  get('preview-width').value = '371';
+  panel.renderPreview({ content: vacuum });
+  const density = panel.fitPreview().density;
+  // ResizeObserver must remeasure scaled cards without changing their point budget.
+  get('phone').style.width = '200px';
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert(panel.shadowRoot.querySelector('.live-card').dataset.density === String(density), 'Sidebar scaling preserves density');
+  assert(Number(panel.shadowRoot.querySelector('.phone').style.zoom) < 1, 'Narrow sidebar scales phone');
+  get('phone').style.width = '';
+  await new Promise(resolve => setTimeout(resolve, 100));
+  // Sending uses the selected visible snapshot, including demo data, without another live render.
+  panel.renderOverview = () => {};
+  panel.renderPhones = () => {};
+  const sent = [];
+  panel.request = async (command, data) => {
+    if (command === 'test_activity') {
+      sent.push(data);
+      return { result: { devices: [] }, devices: [] };
+    }
+    return { active: false, content: vacuum, warnings: [], variables: { events: [] } };
+  };
+  for (const mode of ['demo', 'live']) {
+    panel.shadowRoot.querySelector(`[data-preview-mode="${mode}"]`).click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert(!get('test-run').disabled, 'Selected preview can be sent');
+    assert(get('test-run').textContent.includes(mode === 'demo' ? 'Send demo' : 'Send live preview'), 'Send label matches mode');
+    const snapshot = { ...JSON.parse(get('payload').textContent), template: panel.selected };
+    await panel.testRun();
+    assert(JSON.stringify(sent.at(-1).content) === JSON.stringify(snapshot), 'Sent content matches rendered payload');
+  }
+  document.body.dataset.result = 'PASS ' + JSON.stringify(checks);
+}
+
+try {
+  const source = fs.readFileSync('custom_components/home_live_activities/dashboard.js', 'utf8');
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>body{margin:0;background:#111;--primary-background-color:#111;--card-background-color:#202020;--primary-text-color:#ddd;--secondary-text-color:#999;--primary-color:#00b4d7}</style>
+    <home-live-activities></home-live-activities><script>
+    customElements.define('ha-icon',class extends HTMLElement {constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<style>:host{display:inline-flex;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);flex:none}</style><svg viewBox="0 0 24 24" width="100%" height="100%"><path fill="currentColor" d="M4 4h16v16H4z"/></svg>'}});
+    ${source}\n(${checkLayout.toString()})().catch(error => document.body.dataset.result = 'FAIL ' + error.stack);</script>`;
+  const file = path.join(directory, 'index.html');
+  fs.writeFileSync(file, html);
+  for (const width of [1440, 500]) {
+    const result = spawnSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-background-networking',
+      '--no-first-run', `--user-data-dir=${path.join(directory, 'chrome-' + width)}`, `--window-size=${width},1120`,
+      '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
+    assert.equal(result.status, 0, result.stderr);
+    const report = result.stdout.match(/data-result="([^"]*)"/)?.[1];
+    assert.ok(report?.startsWith('PASS'), report || 'Browser fixture did not finish');
+    console.log(`PASS ${width}px: 12 width/surface/text cases, overflow, data preservation, final controls and resize`);
+  }
+} finally {
+  fs.rmSync(directory, { recursive: true, force: true });
+}

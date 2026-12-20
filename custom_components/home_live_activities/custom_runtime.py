@@ -36,7 +36,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
-from .core import custom, live_updates, presets
+from .core import custom, live_updates, presets, view
 from .core.engine import Engine
 
 LOG = logging.getLogger(__name__)
@@ -434,16 +434,25 @@ class CustomActivities:
                 runner.events = await self.read_events(definition)
         active, rendered = runner.render()
         return {"active": active, "content": rendered.content, "warnings": rendered.warnings,
-                "variables": runner.variables()}
+                "variables": runner.variables(), "presentation": view.PRESENTATION, "block_paths": rendered.block_paths}
 
-    async def test_run(self, ident: str) -> dict[str, Any]:
-        """Show a saved activity on its phones for two minutes with its current content."""
+    async def test_run(self, ident: str, content: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Show the selected preview on saved recipients; older clients render live content."""
         runner = self._runners.get(ident)
         if runner is None:
             raise custom.ContractError("not_found", "Save the activity, then try again.")
-        _active, rendered = runner.render()
+        if content is None:
+            _active, rendered = runner.render()
+            content = rendered.content
+        else:
+            try:
+                content = view.parse_view(content)
+            except view.ViewError as err:
+                raise custom.ContractError("invalid_field", str(err)) from err
+            if content["template"] != ident:
+                raise custom.ContractError("invalid_field", "Preview belongs to another activity")
         now = dt_util.utcnow()
-        result = await custom.start_test(self.engine, runner.definition, rendered.content, now, custom.TEST_SECONDS)
+        result = await custom.start_test(self.engine, runner.definition, content, now, custom.TEST_SECONDS)
         await self.save()
         key = result["key"]
 

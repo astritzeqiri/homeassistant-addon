@@ -165,22 +165,17 @@ struct ActivityCard: View {
     var installationID: String?
 
     var body: some View {
-        Group {
-            if view.blocks.contains(where: { if case .tiles = $0 { true } else { false } }) {
-                // iOS may truncate a Live Activity over 160 pt; the widget adds 14 pt per side.
-                FirstFitLayout(limit: expanded ? 125 : 132) {
-                    ForEach(0..<3) { density in
-                        content(density: density)
-                            .frame(minWidth: 0, minHeight: 0, alignment: .topLeading)
-                            .clipped()
-                    }
-                }
-                // VoiceOver reads one full layout, not the hidden ones.
-                .accessibilityRepresentation { content(density: 0) }
-            } else {
-                content(density: 0)
+        // Every layout must respect iOS's 160 pt limit, including activities without tiles.
+        // The Lock Screen wrapper adds 14 pt per side; the Island has its own insets.
+        FirstFitLayout(limit: expanded ? 125 : 132) {
+            ForEach(0..<3) { density in
+                content(density: density)
+                    .frame(minWidth: 0, minHeight: 0, alignment: .topLeading)
+                    .clipped()
             }
         }
+        // VoiceOver reads one full layout, not the hidden ones.
+        .accessibilityRepresentation { content(density: 0) }
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.activityImageInstallation, installationID)
     }
@@ -212,8 +207,21 @@ private struct ActivityCardContent: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(view.blocks.prefix(expanded ? 4 : 8).enumerated()), id: \.offset) { _, block in
-                BlockView(block: block, accent: accent, stale: stale, lifecycleID: lifecycleID, pressed: pressed)
+            ForEach(Array(view.blocks.prefix(8).enumerated()), id: \.offset) { index, block in
+                if density > 0, case .progress = block,
+                   index + 1 < min(view.blocks.count, 8), case .timer = view.blocks[index + 1] {
+                    // A progress bar and countdown describe the same work; share a row when space is tight.
+                    HStack(spacing: 10) {
+                        BlockView(block: block, accent: accent, stale: stale, lifecycleID: lifecycleID, pressed: pressed)
+                        BlockView(block: view.blocks[index + 1], accent: accent, stale: stale,
+                                  lifecycleID: lifecycleID, pressed: pressed)
+                            .frame(width: 90)
+                    }
+                } else if density > 0, index > 0, case .timer = block, case .progress = view.blocks[index - 1] {
+                    // Already rendered beside the preceding progress block.
+                } else {
+                    BlockView(block: block, accent: accent, stale: stale, lifecycleID: lifecycleID, pressed: pressed)
+                }
             }
             if density != 2, let feedback {
                 Text(feedback).font(.caption2).foregroundStyle(.secondary).lineLimit(density == 0 ? 2 : 1)
@@ -328,7 +336,7 @@ private struct HeaderView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 if let title = header.title {
-                    Text(title).font(density < 2 ? .headline : .subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(density < 2 ? .headline : .caption.weight(.semibold)).lineLimit(1)
                 }
                 if density == 0, let subtitle = header.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -354,7 +362,7 @@ private struct TextView: View {
         case "title": .title3.weight(.bold)
         case "headline": .headline
         case "caption": density == 0 ? .caption : .caption2
-        default: .subheadline
+        default: density == 2 ? .caption2 : .subheadline
         }
     }
 
@@ -372,18 +380,30 @@ private struct TextView: View {
             .foregroundStyle(color ?? (block.style == "caption" ? .secondary : .primary))
             .multilineTextAlignment(alignment.0)
             .frame(maxWidth: .infinity, alignment: alignment.1)
-            .lineLimit(3)
+            .lineLimit(density == 2 ? 1 : 3)
     }
 }
 
 private struct ProgressBlockView: View {
     let block: ActivityBlock.ProgressBlock
     let tint: Color
+    @Environment(\.activityDensity) private var density
 
     private var caption: String { block.text ?? "\(Int((block.fraction * 100).rounded()))%" }
 
     var body: some View {
-        if block.style == "ring" {
+        if density > 0 {
+            HStack(spacing: 6) {
+                if let label = block.label {
+                    Text(label).foregroundStyle(.secondary).lineLimit(1)
+                }
+                ProgressView(value: block.fraction).tint(tint)
+                    .accessibilityLabel(block.label ?? "Progress")
+                    .accessibilityValue(caption)
+                Text(caption).fontWeight(.semibold).monospacedDigit().fixedSize()
+            }
+            .font(.caption2)
+        } else if block.style == "ring" {
             HStack(spacing: 10) {
                 Gauge(value: block.fraction) { EmptyView() } currentValueLabel: {
                     Text(caption).font(.caption2.weight(.semibold))
@@ -420,6 +440,7 @@ private struct TimerBlockView: View {
     let block: ActivityBlock.TimerBlock
     let tint: Color
     let stale: Bool
+    @Environment(\.activityDensity) private var density
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -429,7 +450,7 @@ private struct TimerBlockView: View {
             Spacer(minLength: 4)
             if !stale {
                 TimerText(timer: block.timer)
-                    .font(.system(.title3, design: .rounded, weight: .semibold))
+                    .font(.system(density == 0 ? .title3 : .caption2, design: .rounded, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(tint)
                     .multilineTextAlignment(.trailing)
@@ -444,6 +465,7 @@ private struct RowsView: View {
     let rows: [ActivityBlock.Row]
     let accent: Color
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.activityDensity) private var density
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -460,7 +482,7 @@ private struct RowsView: View {
                     Text(row.value).fontWeight(.semibold)
                         .foregroundStyle(row.symbol == nil ? (ActivityPalette.color(row.color, scheme: scheme) ?? .primary) : .primary)
                 }
-                .font(.caption)
+                .font(density == 2 ? .caption2 : .caption)
                 .lineLimit(1)
                 .accessibilityElement(children: .combine)
             }
@@ -588,7 +610,7 @@ private struct ButtonLabel: View {
             }
             Text(button.label).lineLimit(1)
         }
-        .font(.caption.weight(.semibold))
+        .font((density == 2 ? Font.caption2 : .caption).weight(.semibold))
         .frame(maxWidth: .infinity)
         .padding(.vertical, density == 0 ? 8 : density == 1 ? 6 : 4)
         .foregroundStyle(foreground)

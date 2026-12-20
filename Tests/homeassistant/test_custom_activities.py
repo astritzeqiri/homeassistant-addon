@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
@@ -121,6 +122,28 @@ class RenderTests(TestCase):
         self.assertEqual(rendered.content["blocks"], [{"type": "rows", "items": [
             {"label": "Water", "value": "12 l", "symbol": "drop"}]}])
         self.assertIn("blocks[1].items: items did not render to a list", rendered.warnings)
+
+    def test_designer_example_uses_the_same_importable_definition_format(self):
+        path = Path(__file__).resolve().parents[2] / "docs/examples/designer-vacuum.json"
+        raw = json.loads(path.read_text())
+        parsed = custom.validate_definition(raw)
+        reopened = custom.validate_definition(json.loads(json.dumps(parsed)))
+        self.assertEqual(reopened, parsed)
+        self.assertFalse(parsed["enabled"])
+        self.assertEqual(parsed["actions"]["pause"]["action"], "vacuum.pause")
+        self.assertNotIn("designer", parsed)
+
+    def test_preview_source_paths_follow_filtered_blocks_without_entering_wire_content(self):
+        blocks = [{"type": "text", "text": "Hidden", "visible": False},
+                  {"type": "buttons", "items": [{"id": "pause", "label": "Pause"}]},
+                  {"type": "buttons", "items": [{"id": "pause", "label": "Duplicate"}]},
+                  {"type": "text", "text": "Shown"}]
+        rendered = render(blocks)
+        self.assertEqual(rendered.block_paths, ["blocks.1", "blocks.3"])
+        self.assertNotIn("block_paths", rendered.content)
+        self.assertEqual(render([]).block_paths, [None])
+        template = custom.build_content({**definition(), "blocks": "{{ blocks }}"}, {"blocks": blocks}, ZONE)
+        self.assertEqual(template.block_paths, [None, None])
 
     def test_hidden_blocks_and_duplicate_buttons_are_left_out(self):
         rendered = render([{"type": "text", "text": "hidden", "visible": "false"},

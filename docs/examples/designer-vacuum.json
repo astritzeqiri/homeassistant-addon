@@ -1,0 +1,24 @@
+{
+  "id": "vacuum_cleaning",
+  "name": "Vacuum cleaning",
+  "enabled": false,
+  "devices": "all",
+  "active": "{{ is_state('vacuum.example', 'cleaning') }}",
+  "accent": "blue",
+  "url": "/lovelace/vacuum",
+  "blocks": [
+    { "type": "header", "symbol": "house.fill", "title": "Vacuum cleaning", "status": "{{ states('vacuum.example') }}" },
+    { "type": "progress", "label": "Cleaning progress", "value": "{{ states('sensor.example_cleaning_progress') }}" },
+    { "type": "rows", "items": [
+      { "label": "Current room", "value": "{{ states('sensor.example_current_room') }}" },
+      { "label": "Battery", "value": "{{ states('sensor.example_battery') }}%" }
+    ] },
+    { "type": "buttons", "items": [
+      { "id": "pause", "label": "Pause cleaning", "symbol": "pause.fill", "visible": "{{ is_state('vacuum.example', 'cleaning') }}" }
+    ] }
+  ],
+  "actions": { "pause": { "action": "vacuum.pause", "data": { "entity_id": "vacuum.example" } } },
+  "min_update_seconds": 30,
+  "max_hours": 2,
+  "dismissal": "immediate"
+}

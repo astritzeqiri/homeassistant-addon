@@ -36,6 +36,15 @@ ALIGNMENTS = ("leading", "center", "trailing")
 PROGRESS_STYLES = ("bar", "ring")
 BUTTON_STYLES = ("normal", "prominent", "destructive")
 MAX_BLOCKS = 8
+# Presentation policy shared with the dashboard; SwiftUI remains the renderer on the phone.
+# Pixel fit cannot be rejected server-side: it depends on device width, fonts and text size.
+PRESENTATION = {
+    "max_height": 160,
+    "lock_padding": 14,
+    "expanded_insets": 35,
+    "max_blocks": MAX_BLOCKS,
+    "densities": 3,
+}
 MAX_ITEMS = {"rows": 6, "tiles": 4, "buttons": 3, "columns": 3}
 LIMITS = {"title": 60, "subtitle": 80, "status": 24, "text": 160, "label": 40, "value": 40, "glance": 12}
 MAX_URL = 200
