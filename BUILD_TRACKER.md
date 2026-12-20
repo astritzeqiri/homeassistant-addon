@@ -1,5 +1,11 @@
 # Home Assistant Live Activities build tracker
 
+## README and desktop integration screenshots — 2026-12-20
+
+- Added the existing integration logo, centered introduction, release/platform badges, features, quick navigation, installation buttons and a documentation index, following the presentation of Moj Elektro Plus.
+- Captured three desktop screenshots from the actual integration frontend in a disposable local Home Assistant Core 2026.11.0 instance: washing machine editor and preview, waste collection editor and preview, and phone management. Activity content and the phone are mock data. The provider reports fixture test mode; start conditions are false, and mock button actions only change run state or end a mock run. No real pushes or equipment actions were performed.
+- [x] Reviewed the desktop captures and checked that README local links and images resolve; `git diff --check` passed. Only documentation and screenshot files ship in this change, so no iOS build or TestFlight upload is needed. These captures do not close signed-device or real Supervisor acceptance checks.
+
 **Integration 0.8.5** released on 2026-12-20 as tag `v0.8.5` with a GitHub release. It covers the two sections below.
 
 ## Notify actions and richer action-sent activities — released in 0.8.5
