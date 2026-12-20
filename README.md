@@ -47,15 +47,15 @@ Desktop captures of the actual integration running in a local **Home Assistant C
 
 ### Design an activity
 
-![Desktop Home Assistant activity editor with a sample washing machine activity and live preview](docs/images/activity-editor.jpg)
+![Desktop Home Assistant activity editor with a sample washing machine activity and live preview](docs/images/activity-editor.png)
 
 ### Make it your own
 
-![Desktop Home Assistant editor with a sample waste collection activity](docs/images/waste-collection.jpg)
+![Desktop Home Assistant editor with a sample waste collection activity](docs/images/waste-collection.png)
 
 ### Manage your phones
 
-![Desktop Home Assistant integration showing a mock registered iPhone and provider test mode](docs/images/manage-phones.jpg)
+![Desktop Home Assistant integration showing a mock registered iPhone and provider test mode](docs/images/manage-phones.png)
 
 ## What you need
 
