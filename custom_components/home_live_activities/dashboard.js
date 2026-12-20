@@ -889,8 +889,6 @@ class HomeLiveActivities extends HTMLElement {
         <button type="button" class="icon-button" id="close" aria-label="Close editor">${icon("close")}</button>
       </div>
       ${this.historyControls()}
-      <details class="designer-launch"><summary>${icon("pencil-ruler")} Advanced customization</summary>
-        <div class="designer-entry"><div><strong>Visual layout designer</strong><small>Arrange blocks on the canvas. JSON, conditions and actions stay editable.</small></div><button type="button" class="secondary" id="open-designer">Open designer</button></div></details>
       <div class="editor-body">
         <form id="editor" novalidate>
           <fieldset ${this.readonly ? "disabled" : ""} id="fields"></fieldset>
@@ -928,6 +926,8 @@ class HomeLiveActivities extends HTMLElement {
             <button type="button" class="secondary" id="test-run">${icon("cellphone-arrow-down")} Send live preview to my phone</button>
             <p id="test-run-note" class="test-run-note" role="status"></p>
           </div>` : ""}
+          <details class="designer-launch"><summary>${icon("pencil-ruler")} Advanced customization</summary>
+            <div class="designer-entry"><div><strong>Visual layout designer</strong><small>Arrange blocks on the canvas. JSON, conditions and actions stay editable.</small></div><button type="button" class="secondary" id="open-designer">Open designer</button></div></details>
           <details id="rendered-fields" hidden>
             <summary>Rendered view</summary>
             <pre id="payload"></pre>
@@ -2942,7 +2942,7 @@ const styles = `
   .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   /* Optional advanced designer; the standard editor remains the default. */
-  .designer-launch { margin: 0 16px 16px; border: 1px solid var(--soft-line); border-radius: 12px; }
+  .designer-launch { margin: 16px 0 0; border: 1px solid var(--soft-line); border-radius: 12px; }
   .designer-launch > summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; color: var(--muted); font-size: 13px; }
   .designer-launch > summary ha-icon { --mdc-icon-size: 18px; }
   .designer-entry { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 12px; }
@@ -2999,7 +2999,7 @@ const styles = `
   #designer-inspector .block-title strong { font-size: 12px; }
   #designer-inspector .block-controls { flex-wrap: wrap; }
   #designer-inspector .condition-toolbar, #designer-inspector .condition-fields, #designer-inspector .action-entry { display: flex; flex-direction: column; align-items: stretch; }
-  #designer-inspector .designer-launch { display: none; }
+  #designer-canvas .designer-launch, #designer-inspector .designer-launch { display: none; }
   .designer-empty { padding: 12px; color: var(--muted); }
   .designer-empty h3 { color: var(--primary-text-color); }
   #designer-budget { display: block; width: 100%; height: 10px; margin: -4px 0 12px; accent-color: var(--accent); }
