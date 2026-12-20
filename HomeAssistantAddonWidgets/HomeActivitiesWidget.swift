@@ -6,9 +6,7 @@ import WidgetKit
 struct HomeActivitiesWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: HomeActivity.self) { context in
-            card(context)
-                .padding(14)
-                .activityBackgroundTint(ActivityPalette.panel)
+            LockScreenCard { card(context) }
                 .widgetURL(destination(context))
         } dynamicIsland: { context in
             let view = context.state.view
@@ -47,5 +45,18 @@ struct HomeActivitiesWidget: Widget {
             context.state.view.url.map { URLQueryItem(name: "url", value: $0) }
         ].compactMap { $0 }
         return parts.url
+    }
+}
+
+/// Picks the background tint from the same colour scheme the card's text uses. A dynamic UIColor tint can
+/// resolve to the other scheme on the Lock Screen and leave white text on a light panel.
+private struct LockScreenCard<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        content
+            .padding(14)
+            .activityBackgroundTint(ActivityPalette.panel(scheme))
     }
 }

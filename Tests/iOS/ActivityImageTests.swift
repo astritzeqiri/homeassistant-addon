@@ -105,4 +105,28 @@ struct ActivityImageTests {
             }
         }
     }
+
+    @Test func wasteCardsWithFewerBinsFitAndAreSaved() throws {
+        // Renders one to four bins as on the Lock Screen and expanded, and saves PNGs for review.
+        for count in 1...4 {
+            var view = DemoSample.waste.view()
+            if case .tiles(let tiles) = view.blocks[1] {
+                view.blocks[1] = .tiles(.init(items: Array(tiles.items.prefix(count))))
+            }
+            for expanded in [false, true] {
+                let card = ActivityCard(view: view, expanded: expanded)
+                    .padding(.horizontal, expanded ? 19 : 14).padding(.top, expanded ? 21 : 14).padding(.bottom, 14)
+                    .background(expanded ? Color.black : ActivityPalette.panel)
+                    .frame(width: 371)
+                    .environment(\.colorScheme, expanded ? .dark : .light)
+                let renderer = ImageRenderer(content: card)
+                renderer.scale = 3
+                let image = try #require(renderer.uiImage)
+                #expect(image.size.height <= 160, "\(count) bins, expanded \(expanded): \(image.size.height)")
+                let destination = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("waste-\(count)-\(expanded ? "expanded" : "lock").png")
+                try #require(image.pngData()).write(to: destination)
+            }
+        }
+    }
 }

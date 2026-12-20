@@ -4,6 +4,10 @@ import UIKit
 
 /// Draws any `ActivityView` that Home Assistant sends. Nothing here knows what an activity is about.
 enum ActivityPalette {
+    static func panel(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.08, green: 0.11, blue: 0.13) : Color(red: 0.95, green: 0.96, blue: 0.97)
+    }
+
     static var panel: Color { Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.08, green: 0.11, blue: 0.13, alpha: 1) : UIColor(red: 0.95, green: 0.96, blue: 0.97, alpha: 1)
     }) }
@@ -164,12 +168,15 @@ struct ActivityCard: View {
         Group {
             if view.blocks.contains(where: { if case .tiles = $0 { true } else { false } }) {
                 // iOS may truncate a Live Activity over 160 pt; the widget adds 14 pt per side.
-                ViewThatFits(in: .vertical) {
-                    content(density: 0).fixedSize(horizontal: false, vertical: true)
-                    content(density: 1).fixedSize(horizontal: false, vertical: true)
-                    content(density: 2).fixedSize(horizontal: false, vertical: true)
+                FirstFitLayout(limit: expanded ? 125 : 132) {
+                    ForEach(0..<3) { density in
+                        content(density: density)
+                            .frame(minWidth: 0, minHeight: 0, alignment: .topLeading)
+                            .clipped()
+                    }
                 }
-                .frame(maxHeight: expanded ? 125 : 132, alignment: .top)
+                // VoiceOver reads one full layout, not the hidden ones.
+                .accessibilityRepresentation { content(density: 0) }
             } else {
                 content(density: 0)
             }
@@ -196,7 +203,7 @@ private struct ActivityCardContent: View {
 
     var body: some View {
         let accent = ActivityPalette.accent(view, scheme: scheme)
-        VStack(alignment: .leading, spacing: density == 0 ? (expanded ? 6 : 9) : density == 1 ? 4 : 2) {
+        VStack(alignment: .leading, spacing: density == 0 ? (expanded ? 6 : 9) : density == 1 ? 6 : 2) {
             if density == 2, stale || feedback != nil {
                 Text([stale ? "Not updated recently" : nil, feedback].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
@@ -216,6 +223,36 @@ private struct ActivityCardContent: View {
         // The last-resort layout caps text growth so the largest sizes still fit in 160 pt.
         .dynamicTypeSize(...(density == 2 ? DynamicTypeSize.xxLarge : .accessibility5))
         .environment(\.activityDensity, density)
+        .environment(\.activityExpanded, expanded)
+    }
+}
+
+/// Shows the first child whose natural height fits within `limit` (else the last), at exactly that height.
+/// Unlike ViewThatFits it neither fills spare height nor rejects a layout over sub-pixel rounding.
+/// The other children get a zero size and are clipped away.
+private struct FirstFitLayout: Layout {
+    let limit: CGFloat
+
+    private func choice(width: CGFloat?, subviews: Subviews) -> (index: Int, size: CGSize) {
+        var last = (index: 0, size: CGSize.zero)
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.init(width: width, height: nil))
+            last = (index, size)
+            if size.height <= limit + 0.5 { break }
+        }
+        return (last.index, CGSize(width: last.size.width, height: min(last.size.height, limit)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        choice(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let chosen = choice(width: bounds.width, subviews: subviews)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: bounds.origin, proposal: index == chosen.index
+                ? .init(width: bounds.width, height: chosen.size.height) : .zero)
+        }
     }
 }
 
@@ -223,7 +260,16 @@ private struct ActivityDensityKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
+private struct ActivityExpandedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private extension EnvironmentValues {
+    var activityExpanded: Bool {
+        get { self[ActivityExpandedKey.self] }
+        set { self[ActivityExpandedKey.self] = newValue }
+    }
+
     var activityDensity: Int {
         get { self[ActivityDensityKey.self] }
         set { self[ActivityDensityKey.self] = newValue }
@@ -268,19 +314,21 @@ private struct HeaderView: View {
     let tint: Color
     @Environment(\.activityDensity) private var density
 
+    private var iconSize: CGFloat { density == 0 ? 30 : density == 1 ? 26 : 20 }
+
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
             if let symbol = header.symbol {
                 Image(systemName: ActivityPalette.drawable(symbol) ?? "house.fill")
-                    .font(.system(density == 0 ? .title3 : .caption, weight: .semibold))
+                    .font(.system(density == 0 ? .title3 : density == 1 ? .subheadline : .caption, weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: density == 0 ? 30 : 20, height: density == 0 ? 30 : 20)
+                    .frame(width: iconSize, height: iconSize)
                     .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
                 if let title = header.title {
-                    Text(title).font(density == 0 ? .headline : .subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(density < 2 ? .headline : .subheadline.weight(.semibold)).lineLimit(1)
                 }
                 if density == 0, let subtitle = header.subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -427,40 +475,71 @@ private struct TilesView: View {
     @Environment(\.activityImageInstallation) private var installation
     @Environment(\.activityDensity) private var density
 
-    private var imageHeight: CGFloat { density == 0 ? 44 : density == 1 ? 24 : 12 }
+    @Environment(\.activityExpanded) private var expanded
+
+    private var imageHeight: CGFloat { density == 0 ? 44 : density == 1 ? (expanded ? 30 : 34) : 14 }
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
                 let tint = ActivityPalette.color(tile.color, scheme: scheme) ?? accent
-                VStack(alignment: .leading, spacing: density == 0 ? 3 : 1) {
-                    if let image = ActivityImages.image(tile.image, installation: installation) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(maxWidth: .infinity).frame(height: imageHeight)
-                            .accessibilityHidden(true)
-                    } else {
-                        Image(systemName: ActivityPalette.drawable(tile.symbol) ?? "circle.fill")
-                            .font(.system(.subheadline, weight: .semibold))
-                            .foregroundStyle(tint)
-                            .frame(height: tiles.contains(where: { $0.image != nil }) ? imageHeight : nil)
-                            .accessibilityHidden(true)
-                    }
-                    Text(tile.title).font(density == 0 ? .caption.weight(.semibold) : .caption2.weight(.semibold))
-                        .lineLimit(density < 2 ? 2 : 1, reservesSpace: true)
-                        .minimumScaleFactor(0.8)
-                    if density == 0 {
-                        if let subtitle = tile.subtitle {
-                            Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        } else {
-                            Text(" ").font(.caption2).accessibilityHidden(true)
+                Group {
+                    if wide {
+                        HStack(spacing: 8) {
+                            artwork(tile, tint: tint).frame(width: imageHeight * 1.2)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(tile.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                if let subtitle = tile.subtitle, density < 2 {
+                                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            .minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
                         }
+                    } else {
+                        stacked(tile, tint: tint)
                     }
                 }
-                .padding(density == 0 ? 8 : 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, density == 0 ? 8 : density == 1 ? 6 : 3)
+                .padding(.vertical, density == 0 ? 8 : density == 1 ? 5 : 2)
+                .frame(maxWidth: .infinity)
                 .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel([tile.title, tile.subtitle].compactMap { $0 }.joined(separator: ", "))
+            }
+        }
+    }
+
+    /// One or two tiles in a compact card are wide enough to put the picture beside the text.
+    private var wide: Bool { density > 0 && tiles.count <= 2 }
+
+    @ViewBuilder private func artwork(_ tile: ActivityBlock.Tile, tint: Color) -> some View {
+        if let image = ActivityImages.image(tile.image, installation: installation) {
+            Image(uiImage: image).resizable().scaledToFit()
+                .frame(maxWidth: .infinity).frame(height: imageHeight)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: ActivityPalette.drawable(tile.symbol) ?? "circle.fill")
+                .font(.system(.subheadline, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(height: tiles.contains(where: { $0.image != nil }) ? imageHeight : nil)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func stacked(_ tile: ActivityBlock.Tile, tint: Color) -> some View {
+        VStack(alignment: .center, spacing: density == 0 ? 3 : 2) {
+            artwork(tile, tint: tint)
+            Text(tile.title).font(density < 2 ? .caption.weight(.semibold) : .caption2.weight(.semibold))
+                .lineLimit(density == 0 ? 2 : 1, reservesSpace: density == 0)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.75)
+            if density == 0 {
+                if let subtitle = tile.subtitle {
+                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(" ").font(.caption2).accessibilityHidden(true)
+                }
             }
         }
     }
@@ -496,6 +575,7 @@ private struct ButtonLabel: View {
     let tint: Color
     let busy: Bool
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.activityDensity) private var density
 
     var body: some View {
         let prominent = button.style == "prominent"
@@ -510,7 +590,7 @@ private struct ButtonLabel: View {
         }
         .font(.caption.weight(.semibold))
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, density == 0 ? 8 : density == 1 ? 6 : 4)
         .foregroundStyle(foreground)
         .background(prominent ? tint : tint.opacity(0.15), in: Capsule())
     }
