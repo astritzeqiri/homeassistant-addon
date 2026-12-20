@@ -30,7 +30,7 @@ CONFIG_SCHEMA = probatio.Schema(
         {probatio.Optional("activities", default=[]): probatio.Any(None, [dict])}))},
     extra=probatio.ALLOW_EXTRA,
 )
-ADMIN_SERVICES = ("reload", "list_activities", "send_notification")
+ADMIN_SERVICES = ("reload", "list_activities", "save_activity", "preview_activity", "send_notification")
 TOKEN = probatio.All(str, probatio.Length(min=16, max=400))
 DEVICE = probatio.All(str, probatio.Length(min=32, max=32))
 
@@ -91,7 +91,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             devices.append({"device_id": device_id, "name": notifications.display_name(device),
                             "user": user.name if user else None,
                             "activity_types": device["capabilities"]["activity_types"]})
-        return {**runtime.custom.status(), "devices": devices}
+        status = runtime.custom.status()
+        for item in status["activities"]:
+            item["source"] = "dashboard" if item["id"] in runtime.custom.managed else "yaml"
+            item["definition"] = runtime.custom.definitions[item["id"]]
+        return {**status, "devices": devices}
+
+    async def save_activity(call: ServiceCall) -> dict[str, Any]:
+        assert runtime.custom is not None
+        try:
+            await runtime.custom.async_edit(call.data["activity_id"], call.data["expected"], call.data["definition"])
+        except ContractError as err:
+            raise HomeAssistantError(f"{err.code}: {err}") from err
+        return {"activity_id": call.data["activity_id"],
+                "definition": runtime.custom.managed.get(call.data["activity_id"])}
+
+    async def preview_activity(call: ServiceCall) -> dict[str, Any]:
+        assert runtime.custom is not None
+        try:
+            return await runtime.custom.preview(call.data["definition"])
+        except ContractError as err:
+            raise HomeAssistantError(f"{err.code}: {err}") from err
 
     async def send_notification(call: ServiceCall) -> dict[str, Any]:
         # live_update: true or clear_notification, as with the Companion app: no definition needed.
@@ -102,6 +122,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_register_admin_service(hass, DOMAIN, "reload", reload, probatio.Schema({}), SupportsResponse.OPTIONAL)
     async_register_admin_service(hass, DOMAIN, "list_activities", list_activities, probatio.Schema({}),
                                  SupportsResponse.ONLY)
+    async_register_admin_service(hass, DOMAIN, "save_activity", save_activity, probatio.Schema({
+        probatio.Required("activity_id"): probatio.All(str, probatio.Length(min=1, max=32)),
+        probatio.Required("expected"): probatio.Any(None, dict),
+        probatio.Required("definition"): probatio.Any(None, dict),
+    }), SupportsResponse.OPTIONAL)
+    async_register_admin_service(hass, DOMAIN, "preview_activity", preview_activity, probatio.Schema({
+        probatio.Required("definition"): dict,
+    }), SupportsResponse.ONLY)
     await dashboard.async_register(hass)
     # notify.live_activities_<phone>, a drop-in for the Companion app's notify.mobile_app_<phone>.
     runtime.custom.device_listeners.append(lambda: notify_actions.async_refresh(hass, runtime))

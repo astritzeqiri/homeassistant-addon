@@ -57,3 +57,11 @@ send_notification:
     data: {selector: {object: {}}}
 reload:
 list_activities:
+save_activity:
+  fields:
+    activity_id: {required: true, example: washer, selector: {text: {}}}
+    expected: {required: true, selector: {object: {}}}
+    definition: {required: true, selector: {object: {}}}
+preview_activity:
+  fields:
+    definition: {required: true, selector: {object: {}}}

@@ -86,6 +86,37 @@ home_live_activities:
 
 After editing, call **Home Live Activities: Reload activities** (`home_live_activities.reload`). **List activities** (`home_live_activities.list_activities`) shows each activity's state, what it sent to each phone, warnings, and the registered phones with their device IDs. Both are admin actions.
 
+## Create and edit through actions
+
+Administrators can use these actions from scripts, Developer Tools, or authenticated service API clients:
+
+- `home_live_activities.list_activities` returns each activity's full normalized `definition` and `source` (`dashboard` or `yaml`), alongside its existing status and registered phones. It requires a response.
+- `home_live_activities.preview_activity` accepts a full `definition` and requires a response. It returns `active`, rendered `content`, `warnings` and `variables` using current Home Assistant values. It neither saves nor sends pushes or runs button actions.
+- `home_live_activities.save_activity` accepts `activity_id`, `expected` and `definition`. All three fields must be present. To create, use `expected: null`. To edit, use the exact previous `definition` returned by `list_activities` as `expected`. To delete, use that previous definition and `definition: null`. A stale previous definition fails with `conflict`; read again before applying your changes. The optional response contains `activity_id` and the saved normalized `definition` (or null after deletion).
+
+For example, create a disabled activity without sending anything:
+
+```yaml
+action: home_live_activities.save_activity
+data:
+  activity_id: laundry
+  expected: null
+  definition:
+    id: laundry
+    name: Laundry
+    enabled: false
+    active: "{{ is_state('sensor.washer_state', 'running') }}"
+    blocks:
+      - type: header
+        symbol: washer.fill
+        title: Laundry
+response_variable: saved_activity
+```
+
+Saves use the dashboard's validation, template checks, storage and runner lifecycle. They appear in the dashboard and remain editable there after restart. YAML activities are read-only through these actions. Saving an enabled definition can immediately start or update an activity when its condition matches; disabling or deleting it ends its run. Preview first when you only want to inspect a proposed definition.
+
+These actions become available after installing the integration update and restarting Home Assistant. Later definition edits apply immediately without another restart. Service response clients should request a response (for REST, append `?return_response` to `/api/services/home_live_activities/<action>`). See [Home Assistant action responses](https://contributors.home-assistant.io/core/integrations/actions/#return-response-data).
+
 ## Phones and notifications
 
 The **Live Activities** dashboard lists every registered phone. You can rename a phone there; scripts can then address it by that name. **Send test** delivers a short notification so you can see that the phone receives it.

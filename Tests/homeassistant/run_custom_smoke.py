@@ -23,8 +23,8 @@ from run_phase3_smoke import CLIENT_ID, DOMAIN, P2S, REPO, SECRET, UPDATE, Socke
 from aiohttp import ClientSession  # noqa: E402
 from homeassistant import bootstrap, loader  # noqa: E402
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.core import Context, HomeAssistant  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError, Unauthorized  # noqa: E402
 
 OLD_P2S = "ef" * 32
 WASHER = """
@@ -241,6 +241,65 @@ async def test_core(config_path: Path):
             definition["blocks"].append({"type": "tiles", "items": [
                 {"title": "Bio waste", "symbol": "leaf.fill", "image": "/local/waste/bio.png"}]})
             assert definition["enabled"] is False
+
+            # Service clients use the same editor, with admin checks and optimistic concurrency.
+            async def action(name, data, user=admin):
+                return await hass.services.async_call(
+                    DOMAIN, name, data, blocking=True, return_response=True, context=Context(user_id=user.id))
+
+            draft = {**definition, "id": "service_dryer"}
+            service_edit = {"activity_id": draft["id"], "expected": None, "definition": draft}
+            for name, data in (("save_activity", service_edit), ("preview_activity", {"definition": draft}),
+                               ("list_activities", {})):
+                try:
+                    await action(name, data, owner)
+                except Unauthorized:
+                    pass
+                else:
+                    raise AssertionError(f"{name} must require an administrator")
+            before_services = len(events())
+            rendered = await action("preview_activity", {"definition": {**draft, "enabled": True}})
+            assert "content" in rendered and "warnings" in rendered and "variables" in rendered
+            assert not any(item["id"] == draft["id"] for item in (await action("list_activities", {}))["activities"])
+            assert len(events()) == before_services, "preview neither saves nor dispatches"
+            for name, data in (("preview_activity", {"definition": {**draft, "active": "{{ }}"}}),
+                               ("save_activity", {**service_edit, "definition": {**draft, "active": "{{ }}"}})):
+                try:
+                    await action(name, data)
+                except HomeAssistantError as err:
+                    assert "invalid_field" in str(err), str(err)
+                else:
+                    raise AssertionError("invalid templates must be rejected")
+            saved = await action("save_activity", service_edit)
+            stored = saved["definition"]
+            assert stored["id"] == draft["id"] and not stored["enabled"]
+            listed = await action("list_activities", {})
+            entries = {item["id"]: item for item in listed["activities"]}
+            assert entries[draft["id"]]["definition"] == stored and entries[draft["id"]]["source"] == "dashboard"
+            assert entries["washer"]["source"] == "yaml" and "blocks" in entries["washer"]["definition"]
+            try:
+                await action("save_activity", {"activity_id": "washer", "expected": entries["washer"]["definition"],
+                                               "definition": None})
+            except HomeAssistantError as err:
+                assert "not_allowed" in str(err)
+            else:
+                raise AssertionError("YAML definitions are read-only")
+            edits = await asyncio.gather(*(
+                action("save_activity", {**service_edit, "expected": stored, "definition": {**stored, "name": name}})
+                for name in ("Service edit A", "Service edit B")), return_exceptions=True)
+            assert sum(isinstance(result, dict) for result in edits) == 1, edits
+            assert sum(isinstance(result, HomeAssistantError) and "conflict" in str(result) for result in edits) == 1
+            current_service = next(result["definition"] for result in edits if isinstance(result, dict))
+            await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            snapshot = (await admin_socket("dashboard/read"))["result"]
+            assert any(item["definition"] == current_service for item in snapshot["activities"]), "service saves persist in the UI"
+            deleted_service = await action("save_activity", {**service_edit, "expected": current_service, "definition": None})
+            assert deleted_service == {"activity_id": draft["id"], "definition": None}
+            assert not any(item["id"] == draft["id"] for item in (await action("list_activities", {}))["activities"])
+            await hass.async_block_till_done()
+            assert len(events()) == before_services, "disabled service saves never dispatch"
+
             edit = {"activity_id": "dryer", "expected": None, "definition": definition}
             for command, args in (
                 ("read", {}), ("edit", edit), ("preview", {"definition": definition}), ("entities", {}),
@@ -270,9 +329,10 @@ async def test_core(config_path: Path):
             assert duplicate["error"]["code"] == "conflict"
             await hass.async_block_till_done()
             assert len(events()) == before_dashboard, "disabled activities never dispatch"
-            enabled = (await admin_socket("dashboard/edit", **{
+            await action("save_activity", {
                 **edit, "expected": entries["dryer"]["definition"], "definition": {**definition, "enabled": True},
-            }))["result"]
+            })
+            enabled = (await admin_socket("dashboard/read"))["result"]
             current = next(item["definition"] for item in enabled["activities"] if item["id"] == "dryer")
             await hass.async_block_till_done()
             await wait_for(events, before_dashboard + 1)
@@ -313,7 +373,8 @@ async def test_core(config_path: Path):
             after = (await admin_socket("dashboard/read"))["result"]
             assert next(item["run"] for item in after["activities"] if item["id"] == "dryer") == run_key
             before_delete = len(events())
-            deleted = (await admin_socket("dashboard/edit", activity_id="dryer", expected=current, definition=None))["result"]
+            await action("save_activity", {"activity_id": "dryer", "expected": current, "definition": None})
+            deleted = (await admin_socket("dashboard/read"))["result"]
             assert [item["id"] for item in deleted["activities"]] == ["washer"]
             await hass.async_block_till_done()
             await wait_for(events, before_delete + 1)

@@ -156,7 +156,7 @@
     },
     "list_activities": {
       "name": "List activities",
-      "description": "Show the defined activities, their current state and the registered phones."
+      "description": "Show activity definitions, their dashboard or YAML source, current state and registered phones. Administrator only."
     },
     "send_notification": {
       "name": "Send notification",
@@ -241,6 +241,34 @@
         "data": {
           "name": "Companion app data",
           "description": "The data: mapping of a Companion app notify call, pasted as is. Fields this app cannot show are ignored."
+        }
+      }
+    },
+    "save_activity": {
+      "name": "Save activity",
+      "description": "Create, edit or delete a dashboard activity using the existing editor validation. Administrator only. Saving an enabled activity can start or update it immediately.",
+      "fields": {
+        "activity_id": {
+          "name": "Activity ID",
+          "description": "The definition ID. IDs owned by configuration.yaml cannot be edited."
+        },
+        "expected": {
+          "name": "Previous definition",
+          "description": "The exact definition returned by list_activities, or null when creating. A stale definition is rejected."
+        },
+        "definition": {
+          "name": "Definition",
+          "description": "The full activity definition, or null to delete a dashboard activity."
+        }
+      }
+    },
+    "preview_activity": {
+      "name": "Preview activity",
+      "description": "Validate and render a definition with current Home Assistant values, without saving or sending anything. Administrator only.",
+      "fields": {
+        "definition": {
+          "name": "Definition",
+          "description": "The full activity definition to validate and render."
         }
       }
     }
