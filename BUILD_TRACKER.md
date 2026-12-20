@@ -1,5 +1,12 @@
 # Home Assistant Live Activities build tracker
 
+## Phone preview live and demo data — integration 0.8.7
+
+- Added Live data / Demo data controls beside the demo phone. Live data keeps the existing server render. Demo data fills the configured layout with illustrative active values, shows template-controlled sections, provides calendar tiles, timers and progress, and follows draft edits. Explicitly hidden blocks stay hidden; fully template-generated layouts receive a clearly labelled generic sample. Templates are not evaluated, so conditional alternatives can appear together.
+- Sample data stays in the browser and does not change the draft, HA entities or dispatch payloads. In demo mode the real-phone test is labelled **Show live data on my phone**. Late live responses cannot overwrite a newer demo preview.
+- [x] Host macOS / Python 3.10: 127 Home Assistant tests passed; 26 provider tests ran with 7 skipped without aiohttp. Node frontend checks cover data population, template-generated calendars, nested blocks, progress normalization, draft immutability and late-response handling; JavaScript syntax and diff checks passed. Browser fixture checked switching between idle live irrigation and a populated active demo, including countdown, zone, flow and buttons. The fixture lacks HA's icon component; visual checks cover layout and text.
+- [ ] Publish 0.8.7 and update the household integration, as requested by the user. No app or widget files changed, so no TestFlight build is needed.
+
 ## Activity definition actions — integration 0.8.6
 
 - Published integration release [`v0.8.6`](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.6) on 2026-12-20 from `2bbf26c`, with matching manifest version and annotated tag pushed after `main`. The GitHub release is published for Marketplace/HACS; the household installation has not been updated.

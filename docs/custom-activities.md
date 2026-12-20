@@ -297,3 +297,9 @@ In an approved Home Assistant test instance, create a **3D print** activity from
 - `python3 -m unittest discover -s Tests/homeassistant` includes [`test_custom_activities.py`](../Tests/homeassistant/test_custom_activities.py), which covers definitions, rendering fallbacks, calendars, buttons, throttling, runs, presets and older apps.
 - [`run_custom_smoke.py`](../Tests/homeassistant/run_custom_smoke.py) runs a YAML activity with buttons and a dashboard activity through HA Core, the integration and the fixture provider in a network-disabled container. Its docstring has the command.
 - The iOS tests decode the published [`examples/apns/custom-*.json`](../examples/apns) payloads, check that unknown blocks are skipped, and check press retries.
+
+### Phone preview data modes
+
+The editor's **Phone preview** offers **Live data** (current entity and calendar values) and **Demo data** (illustrative active values). Demo data fills the configured blocks with sample progress, timers and details, reveals template-controlled sections, and uses up to four configured calendars for template-generated tiles. Literal hidden sections stay hidden. A fully template-generated layout uses an illustrative header, progress bar and timer because its structure cannot be inferred. Templates are not evaluated in demo mode, so conditional alternatives may appear together and samples are not a prediction of the real render.
+
+Changing the mode does not save the draft, alter entities or send anything. **Show live data on my phone**, shown in demo mode, still sends the saved activity with real values using the existing two-minute test. Sample data stays in the browser.

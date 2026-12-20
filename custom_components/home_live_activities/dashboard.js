@@ -93,6 +93,73 @@ function sfIcon(name) {
   return icon(sfIcons[name] || sfIcons[String(name).replace(/\.fill$/, "")] || "shape-outline");
 }
 
+// Illustrative data for the configured layout only. Never evaluates templates,
+// changes HA states, or enters a save / dispatch request.
+function demoPreview(definition, now = Date.now()) {
+  const hint = `${definition.name} ${JSON.stringify(definition.blocks || [])}`.toLowerCase();
+  const watering = /irrigat|water|sprinkler|drop.fill/.test(hint);
+  const printing = /print|cube.transparent/.test(hint);
+  const minutes = watering ? 12 : printing ? 84 : 32;
+  const end = new Date(now + minutes * 60000).toISOString();
+  const start = new Date(now - 18 * 60000).toISOString();
+  const status = watering ? "Watering" : printing ? "Printing" : "Running";
+  const sample = (value, key, context = {}) => {
+    if (!isTemplate(value)) {
+      if (key === "progress") return Math.max(0, Math.min(1, Number(value || 0) / 100));
+      return structuredClone(value);
+    }
+    if (key === "color" || key === "accent") return watering ? "teal" : printing ? "purple" : "blue";
+    if (key === "symbol") return watering ? "drop.fill" : printing ? "cube.transparent" : "bolt.fill";
+    if (key === "image" || key === "url") return undefined;
+    if (key === "end") return end;
+    if (key === "start") return start;
+    if (key === "progress" || (key === "value" && context.type === "progress")) return 0.68;
+    if (key === "title") return definition.name || "Demo activity";
+    if (key === "status") return status;
+    if (key === "subtitle") return watering ? "Front lawn · Zone 2 of 4" : printing ? "Planter.gcode · Layer 142 of 210" : "Cycle in progress";
+    if (key === "label") return "Time remaining";
+    if (key === "value") {
+      const label = String(context.label || "").toLowerCase();
+      if (/temp/.test(label)) return printing ? "210 °C" : "22 °C";
+      if (/power/.test(label)) return "420 W";
+      if (/batter/.test(label)) return "86%";
+      if (/area/.test(label)) return "48 m²";
+      if (/water|flow/.test(label)) return "8.4 L/min";
+      return "68%";
+    }
+    if (key === "text") return context.type === "progress" ? "68%" : `${minutes} min left`;
+    return "Sample";
+  };
+  const object = (raw) => Object.fromEntries(Object.entries(raw || {})
+    .filter(([key]) => key !== "visible")
+    .map(([key, value]) => [key, value && typeof value === "object" && !Array.isArray(value)
+      ? object(value) : sample(value, key, raw)]));
+  const block = (raw) => {
+    if (raw.visible === false) return null;
+    const result = object(raw);
+    if (raw.type === "progress" && !isTemplate(raw.value)) result.value = Math.max(0, Math.min(1, Number(raw.value || 0) / 100));
+    if (raw.type === "columns") result.items = (Array.isArray(raw.items) ? raw.items : []).map(block).filter(Boolean);
+    else if (["tiles", "rows", "buttons"].includes(raw.type)) {
+      if (Array.isArray(raw.items)) result.items = raw.items.filter((item) => item.visible !== false).map(object);
+      else if (raw.type === "tiles") result.items = (definition.calendars || []).slice(0, 4).map((calendar) => ({
+        title: calendar.label || "Collection", subtitle: "Tomorrow · 06:00", symbol: calendar.symbol || "trash.fill",
+        color: calendar.color || "orange", image: calendar.image,
+      }));
+      else if (raw.type === "buttons") result.items = Object.keys(definition.actions || {}).slice(0, 3)
+        .map((id) => ({ id, label: words(id), symbol: "checkmark" }));
+      else result.items = [{ label: "Progress", value: "68%" }, { label: "Time left", value: `${minutes} min` }];
+    }
+    return result;
+  };
+  return { content: { accent: sample(definition.accent || "blue", "accent"),
+    url: sample(definition.url, "url"), blocks: (Array.isArray(definition.blocks) ? definition.blocks : [
+      { type: "header", title: definition.name || "Demo activity", status },
+      { type: "progress", value: 68, text: "68%" },
+      { type: "timer", end, label: "Time left" },
+    ]).map(block).filter(Boolean),
+    compact: object(definition.compact) } };
+}
+
 // Fields that can name an entity: an entity ID, "@entity", a template or JSON that mentions some.
 const entityFields = [
   "#editor input[data-path]:not([type=checkbox]):not([type=number]):not([data-path=name]):not([data-path=id])",
@@ -623,6 +690,7 @@ class HomeLiveActivities extends HTMLElement {
       return;
     }
     this.testNote = null;
+    this.previewMode = "live";
     this.draft = structuredClone(item?.definition ?? draft);
     this.readonly = item?.source === "yaml";
     this.original = item?.definition ?? null;
@@ -661,9 +729,14 @@ class HomeLiveActivities extends HTMLElement {
         </form>
         <aside class="preview-column" aria-label="Preview">
           <div class="preview-head">
-            <div><h3>Live preview</h3><p id="preview-message" class="preview-message" role="status">Renders with current entity values. Sends nothing.</p></div>
+            <div><h3>Phone preview</h3><p id="preview-message" class="preview-message" role="status">Renders with current entity values. Sends nothing.</p></div>
             <button type="button" class="icon-button" id="preview" aria-label="Render preview again" title="Render again">${icon("refresh")}</button>
           </div>
+          <div class="preview-modes" role="group" aria-label="Preview data source">
+            <button type="button" data-preview-mode="live" aria-pressed="true">Live data</button>
+            <button type="button" data-preview-mode="demo" aria-pressed="false">Demo data</button>
+          </div>
+          <p class="preview-message preview-help" id="preview-help"></p>
           <div id="phone"></div>
           <ul id="warnings" class="warnings"></ul>
           ${item ? `<div class="test-run">
@@ -1163,10 +1236,18 @@ class HomeLiveActivities extends HTMLElement {
       if (!draft.id) draft.id = "preview";
       if (!draft.name) draft.name = "Preview";
       if (draft.active === undefined) draft.active = false;
+      const demo = this.previewMode === "demo";
+      this.find("preview-help").textContent = demo
+        ? "Illustrative sample values in your layout, including conditional sections. Sends nothing."
+        : "Current entity and calendar values. Sends nothing.";
       message.textContent = "Updating preview…";
-      const result = await this.request("preview", { definition: draft });
+      const result = demo ? demoPreview(draft) : await this.request("preview", { definition: draft });
       if (version !== this.previewVersion) return;
       this.renderPreview(result);
+      if (demo) {
+        message.textContent = "Demo data · Sample active activity";
+        return;
+      }
       const state = result.active == null ? "Condition unavailable" : result.active ? "Condition matches" : "Condition is false";
       const events = this.draft.calendars?.length ? `${result.variables.events.length} calendar events` : "";
       message.textContent = [state, events, this.draft.enabled ? "" : "Activity disabled"].filter(Boolean).join(" · ");
@@ -1414,6 +1495,14 @@ class HomeLiveActivities extends HTMLElement {
     if (dataset.testNotify) return void this.testNotification(dataset.testNotify);
     if (dataset.testLive) return void this.testLiveActivity(dataset.testLive);
     if (id === "test-run") return void this.testRun();
+    if (dataset.previewMode) {
+      this.previewMode = dataset.previewMode;
+      const test = this.find("test-run");
+      if (test) test.innerHTML = `${icon("cellphone-arrow-down")} ${this.previewMode === "demo" ? "Show live data on my phone" : "Show on my phone"}`;
+      this.shadowRoot.querySelectorAll("[data-preview-mode]").forEach((node) =>
+        node.setAttribute("aria-pressed", String(node.dataset.previewMode === this.previewMode)));
+      return void this.preview();
+    }
     if (id === "preview") return void this.preview();
     if (id === "jump-preview") {
       this.find("phone").scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -2005,6 +2094,10 @@ const styles = `
     max-height: 100vh; overflow-y: auto; scrollbar-width: thin;
   }
   .preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .preview-modes { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; }
+  .preview-modes button { flex: 1; min-height: 40px; background: transparent; border: 0; }
+  .preview-modes button[aria-pressed="true"] { background: var(--tint); color: var(--accent); }
+  .preview-help { margin: 8px 0 12px; }
   .preview-message { margin-top: 2px; font-size: 12px; }
   .warnings { margin: 10px 0 0; padding: 10px 12px 10px 30px; font-size: 12px; color: var(--warning); border-radius: 12px; background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
   .warnings:empty { display: none; }
