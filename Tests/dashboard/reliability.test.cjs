@@ -48,6 +48,29 @@ test('undo/redo retains raw JSON and action types and a new edit discards redo',
   assert.equal(panel.draft.actions.done.set.okay, false); assert.equal(panel.draft.actions.done.set.count, 0);
   assert.equal(panel.draft.actions.done.set.nested.value, null);
 });
+test('history entries describe each edit and jumping to one keeps later edits redoable', () => {
+  const panel = makePanel(); panel.resetHistory();
+  panel.draft.name = 'Bins'; panel.recordHistory();
+  panel.draft.blocks.push({ type: 'progress', value: 40 }); panel.recordHistory();
+  panel.draft.blocks.reverse(); panel.recordHistory();
+  panel.draft.blocks[0].value = 55; panel.recordHistory();
+  panel.draft.enabled = false; panel.recordHistory();
+  panel.jsonBuffer = '{'; panel.jsonBufferDirty = true; panel.recordHistory();
+  assert.deepEqual(Array.from(panel.editHistory, item => item.meta.title), ['Opened the activity', 'Changed Name', 'Added Progress block',
+    'Reordered blocks', 'Changed Progress (block 1) · Value', 'Disabled the activity', 'Edited JSON']);
+  assert.equal(panel.editHistory[1].meta.detail, 'Bins');
+  assert.ok(panel.editHistory.every(item => typeof item.meta.at === 'number'));
+  panel.restoreHistoryTo(1, 'jump');
+  assert.equal(panel.historyIndex, 1); assert.equal(panel.draft.name, 'Bins'); assert.equal(panel.draft.blocks.length, 1);
+  assert.equal(panel.editHistory.length, 7);
+  panel.restoreHistoryTo(4, 'forward'); assert.equal(panel.draft.blocks[0].value, 55);
+  panel.restoreHistoryTo(99, 'out of range'); assert.equal(panel.historyIndex, 4);
+  panel.historyGroup = 'name';
+  panel.draft.name = 'B'; panel.recordHistory(); panel.draft.name = 'Bi'; panel.recordHistory();
+  assert.equal(panel.editHistory.length, 6); assert.equal(panel.editHistory.at(-1).meta.detail, 'Bi');
+  assert.equal(context.historyTime(Date.now() - 5000), 'Just now');
+  assert.equal(context.historyTime(Date.now() - 180000), '3 min ago');
+});
 test('typing coalesces per field, history is bounded, readonly has no undo mutations', () => {
   const panel = makePanel(); panel.resetHistory();
   panel.historyGroup = 'blocks.0.text';

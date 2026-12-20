@@ -117,6 +117,62 @@ const blockNames = {
   header: "Header", text: "Text", progress: "Progress", timer: "Timer", rows: "Detail rows",
   tiles: "Tiles", buttons: "Buttons", columns: "Columns", divider: "Divider",
 };
+const editFieldNames = {
+  name: "Name", devices: "Who gets it", active: "When it runs", accent: "Accent colour", url: "Open when tapped",
+  actions: "Button actions", min_update_seconds: "Update interval", max_hours: "Maximum duration", dismissal: "Dismissal",
+};
+
+function changedPaths(before, after, path = [], out = []) {
+  if (out.length >= 6 || JSON.stringify(before) === JSON.stringify(after)) return out;
+  if (before && after && typeof before === "object" && typeof after === "object" && Array.isArray(before) === Array.isArray(after)) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) changedPaths(before[key], after[key], [...path, key], out);
+  } else out.push(path);
+  return out;
+}
+
+function blockTitle(block, index) {
+  return `${blockNames[block?.type] || words(block?.type || "block")} (block ${index + 1})`;
+}
+
+// One line for the edit-history list: what an edit changed, and the new value when it is short.
+function describeDraftEdit(before, after) {
+  if (!before) return { title: "Opened the activity", detail: "" };
+  if (after.jsonBufferDirty && after.jsonBuffer !== before.jsonBuffer) return { title: "Edited JSON", detail: "Not applied yet" };
+  const a = before.draft || {}, b = after.draft || {};
+  const draftChanged = JSON.stringify(a) !== JSON.stringify(b);
+  if (before.jsonBufferDirty && !after.jsonBufferDirty) return { title: draftChanged ? "Applied JSON" : "Discarded JSON edits", detail: "" };
+  const from = a.blocks || [], to = b.blocks || [];
+  const differs = (index) => JSON.stringify(from[index]) !== JSON.stringify(to[index]);
+  if (to.length !== from.length) {
+    let index = 0;
+    while (index < Math.min(from.length, to.length) && !differs(index)) index += 1;
+    const added = to.length > from.length;
+    const block = added ? to[index] : from[index];
+    return { title: `${added ? "Added" : "Removed"} ${blockNames[block?.type] || "a"} block`, detail: `Position ${index + 1}` };
+  }
+  const sorted = (blocks) => blocks.map((block) => JSON.stringify(block)).sort().join("\n");
+  if (from.length && sorted(from) === sorted(to) && from.some((_, index) => differs(index))) return { title: "Reordered blocks", detail: "" };
+  const paths = changedPaths(a, b);
+  if (!paths.length) return { title: "Edited a visibility condition", detail: "" };
+  const [first] = paths;
+  if (first[0] === "enabled" && paths.length === 1) return { title: b.enabled === false ? "Disabled the activity" : "Enabled the activity", detail: "" };
+  let label = editFieldNames[first[0]] || words(first[0]);
+  if (first[0] === "blocks" && first.length > 1) {
+    const field = first.slice(2).filter((key) => !/^\d+$/.test(key)).pop();
+    label = blockTitle(to[Number(first[1])], Number(first[1])) + (field ? ` · ${words(field)}` : "");
+  }
+  const areas = new Set(paths.map((path) => path.slice(0, path[0] === "blocks" ? 2 : 1).join("."))).size;
+  let value = first.reduce((node, key) => node?.[key], b);
+  value = value === undefined ? "Removed" : typeof value === "object" ? "" : String(value);
+  return { title: `Changed ${label}${areas > 1 ? ` and ${areas - 1} more` : ""}`, detail: value.length > 60 ? `${value.slice(0, 57)}…` : value };
+}
+
+function historyTime(at, now = Date.now()) {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 45) return "Just now";
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 const blockHelp = {
   header: "Symbol, title, subtitle and a status on the right.",
   text: "A line or paragraph of text.",
@@ -975,7 +1031,7 @@ class HomeLiveActivities extends HTMLElement {
   }
 
   historyControls() {
-    return `<div class="draft-history" role="group" aria-label="Draft edit history"><button type="button" class="secondary" data-edit-history="undo" disabled title="Undo draft edit (⌘/Ctrl Z)">${icon("undo")} Undo</button><button type="button" class="secondary" data-edit-history="redo" disabled title="Redo draft edit (⌘/Ctrl Shift Z)">${icon("redo")} Redo</button><small>Unsaved draft only</small></div>`;
+    return `<div class="draft-history" role="group" aria-label="Draft edit history"><button type="button" class="secondary" data-edit-history="undo" disabled title="Undo draft edit (⌘/Ctrl Z)">${icon("undo")} Undo</button><button type="button" class="secondary" data-edit-history="redo" disabled title="Redo draft edit (⌘/Ctrl Shift Z)">${icon("redo")} Redo</button><button type="button" class="secondary" data-edit-history="list" disabled title="Show the edit history">${icon("history")} History</button><small>Unsaved draft only</small></div>`;
   }
 
   historyInput(event, action) {
@@ -997,12 +1053,14 @@ class HomeLiveActivities extends HTMLElement {
   }
 
   historyFingerprint(snapshot) {
-    const { designerIndex, designerTab, manualId, ...data } = snapshot;
+    const { designerIndex, designerTab, manualId, meta, ...data } = snapshot;
     return JSON.stringify(data);
   }
 
   resetHistory() {
-    this.editHistory = [this.historySnapshot()];
+    const first = this.historySnapshot();
+    first.meta = { ...describeDraftEdit(null, first), at: Date.now() };
+    this.editHistory = [first];
     this.historyIndex = 0;
     this.historyBaseline = JSON.stringify(this.draft);
     this.lastHistoryGroup = null;
@@ -1017,6 +1075,7 @@ class HomeLiveActivities extends HTMLElement {
     const coalesce = this.historyGroup && this.historyGroup === this.lastHistoryGroup && now - this.lastHistoryAt < 700
       && this.historyIndex > 0 && this.historyIndex === this.editHistory.length - 1;
     this.editHistory.length = this.historyIndex + 1;
+    snapshot.meta = { ...describeDraftEdit(this.editHistory[coalesce ? this.historyIndex - 1 : this.historyIndex], snapshot), at: now };
     if (coalesce) this.editHistory[this.historyIndex] = snapshot;
     else {
       this.editHistory.push(snapshot);
@@ -1030,14 +1089,19 @@ class HomeLiveActivities extends HTMLElement {
 
   updateHistoryControls() {
     this.shadowRoot?.querySelectorAll("[data-edit-history]").forEach((button) => {
+      const kind = button.dataset.editHistory;
       button.disabled = this.readonly || this.mutating || !this.editHistory
-        || (button.dataset.editHistory === "undo" ? this.historyIndex <= 0 : this.historyIndex >= this.editHistory.length - 1);
+        || (kind === "undo" ? this.historyIndex <= 0 : kind === "redo" ? this.historyIndex >= this.editHistory.length - 1 : this.editHistory.length < 2);
     });
   }
 
   restoreHistory(direction) {
-    if (this.readonly || this.mutating || !this.editHistory || ![-1, 1].includes(direction)) return;
-    const index = this.historyIndex + direction;
+    if (![-1, 1].includes(direction)) return;
+    this.restoreHistoryTo(this.historyIndex + direction, direction < 0 ? "Undid draft edit." : "Redid draft edit.");
+  }
+
+  restoreHistoryTo(index, message) {
+    if (this.readonly || this.mutating || !this.editHistory || !Number.isInteger(index) || index === this.historyIndex) return;
     if (index < 0 || index >= this.editHistory.length) return;
     const snapshot = structuredClone(this.editHistory[index]);
     const focused = this.shadowRoot.activeElement;
@@ -1066,13 +1130,76 @@ class HomeLiveActivities extends HTMLElement {
       this.markDirty();
       this.dirty = this.isNew || JSON.stringify(this.draft) !== this.historyBaseline || this.jsonErrors.size > 0 || snapshot.conditions.length > 0;
       this.updateSaveState();
-      this.notice(direction < 0 ? "Undid draft edit." : "Redid draft edit.");
+      this.notice(message);
       const target = focused?.isConnected ? focused : focusPath ? this.find("fields").querySelector(`[data-path="${CSS.escape(focusPath)}"]`)
         : focusJSON ? this.find("json") : null;
       const fallback = this.find("designer-inspector") || this.shadowRoot.querySelector("[data-edit-history]:not(:disabled)");
       (target || fallback)?.focus({ preventScroll: true });
       if (target && selection) { try { target.setSelectionRange(...selection); } catch { /* Colour/number controls have no text selection. */ } }
     } finally { this.restoringHistory = false; }
+  }
+
+  // The list of draft edits, newest first. Choosing one asks for confirmation before the draft changes.
+  openHistory() {
+    if (this.readonly || this.mutating || !this.editHistory || this.editHistory.length < 2) return;
+    this.closeHistory();
+    const dialog = document.createElement("dialog");
+    dialog.id = "edit-history";
+    dialog.setAttribute("aria-labelledby", "edit-history-title");
+    const now = Date.now();
+    const entries = this.editHistory.map((snapshot, index) => ({ index, meta: snapshot.meta || { title: "Draft edit", detail: "" } })).reverse();
+    dialog.innerHTML = `<header class="phones-heading"><h2 id="edit-history-title">Edit history</h2>
+        <button type="button" class="icon-button" data-history="close" aria-label="Close edit history">${icon("close")}</button></header>
+      <p class="history-help">Unsaved edits to this draft, newest first. Choose one to bring the draft back to how it was right after it. Saves and phone tests are not undone.</p>
+      <ol class="history-list">${entries.map(({ index, meta }) => {
+        const state = index === this.historyIndex ? "Current" : index > this.historyIndex ? "Undone" : "";
+        const detail = [meta.detail, meta.at ? historyTime(meta.at, now) : ""].filter(Boolean).join(" · ");
+        return `<li><button type="button" class="history-entry${index > this.historyIndex ? " undone" : ""}" data-history-index="${index}"${state === "Current" ? ' aria-current="step" disabled' : ""}>
+          <span><strong>${esc(meta.title)}</strong>${detail ? `<small>${esc(detail)}</small>` : ""}</span>${state ? `<span class="history-badge">${state}</span>` : ""}</button></li>`;
+      }).join("")}</ol>
+      <div class="history-confirm" id="history-confirm" role="group" aria-labelledby="history-confirm-text" hidden>
+        <p id="history-confirm-text"></p>
+        <div><button type="button" class="secondary" data-history="cancel">Cancel</button><button type="button" class="primary" data-history="confirm"></button></div>
+      </div>`;
+    dialog.addEventListener("close", () => dialog.remove());
+    (this.shadowRoot.querySelector("main") || this.shadowRoot).append(dialog);
+    dialog.showModal();
+    (dialog.querySelector(".history-entry:not(:disabled)") || dialog.querySelector("[data-history='close']"))?.focus();
+  }
+
+  chooseHistory(index) {
+    const dialog = this.shadowRoot.querySelector("#edit-history");
+    const snapshot = this.editHistory?.[index];
+    if (!dialog || !snapshot || index === this.historyIndex) return;
+    this.pendingHistoryIndex = index;
+    const steps = Math.abs(index - this.historyIndex);
+    const back = index < this.historyIndex;
+    const title = snapshot.meta?.title || "this edit";
+    dialog.querySelectorAll("[data-history-index]").forEach((entry) => entry.setAttribute("aria-pressed", String(Number(entry.dataset.historyIndex) === index)));
+    dialog.querySelector("#history-confirm-text").textContent = back
+      ? `Go back to “${title}”? This undoes ${steps} later edit${steps === 1 ? "" : "s"}. You can redo ${steps === 1 ? "it" : "them"} until you make a new edit.`
+      : `Redo ${steps} edit${steps === 1 ? "" : "s"}, up to “${title}”?`;
+    dialog.querySelector("[data-history='confirm']").textContent = back ? "Go back" : "Redo";
+    const confirm = dialog.querySelector("#history-confirm");
+    confirm.hidden = false;
+    confirm.querySelector("[data-history='confirm']").focus();
+  }
+
+  confirmHistory() {
+    const index = this.pendingHistoryIndex;
+    const title = this.editHistory?.[index]?.meta?.title;
+    this.closeHistory();
+    if (index === undefined) return;
+    this.restoreHistoryTo(index, `Draft restored to “${title || "earlier edit"}”.`);
+  }
+
+  closeHistory() {
+    this.pendingHistoryIndex = undefined;
+    const dialog = this.shadowRoot?.querySelector("#edit-history");
+    if (!dialog) return;
+    dialog.close();
+    dialog.remove();
+    this.shadowRoot.querySelector("[data-edit-history='list']:not(:disabled)")?.focus({ preventScroll: true });
   }
 
   historyShortcut(event) {
@@ -2321,7 +2448,18 @@ class HomeLiveActivities extends HTMLElement {
     // Buttons on a closed block card act without opening or closing it.
     if (button.closest("summary") && (button.dataset.action || button.dataset.entity)) event.preventDefault?.();
     const { id, dataset } = button;
+    if (dataset.editHistory === "list") return void this.openHistory();
     if (dataset.editHistory) return void this.restoreHistory(dataset.editHistory === "undo" ? -1 : 1);
+    if (dataset.historyIndex) return void this.chooseHistory(Number(dataset.historyIndex));
+    if (dataset.history === "confirm") return void this.confirmHistory();
+    if (dataset.history === "close") return void this.closeHistory();
+    if (dataset.history === "cancel") {
+      const dialog = this.shadowRoot.querySelector("#edit-history");
+      this.pendingHistoryIndex = undefined;
+      dialog?.querySelector("#history-confirm")?.setAttribute("hidden", "");
+      dialog?.querySelectorAll("[aria-pressed]").forEach((entry) => entry.removeAttribute("aria-pressed"));
+      return void dialog?.querySelector(".history-entry:not(:disabled)")?.focus();
+    }
     if (dataset.entity) return void this.openEntity(dataset.entity);
     if (id === "menu") {
       this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
@@ -3033,6 +3171,25 @@ const styles = `
   .draft-history > button ha-icon { --mdc-icon-size: 17px; }
   .draft-history small { font-size: 11px; color: var(--muted); margin-left: 4px; }
   .designer-heading-actions .draft-history { margin: 0; }
+  #edit-history { background: var(--surface); color: inherit; border: 1px solid var(--line); border-radius: 16px; padding: 0;
+    width: min(520px, calc(100% - 32px)); max-height: calc(100dvh - 32px); box-sizing: border-box; box-shadow: 0 24px 80px #0006; }
+  #edit-history::backdrop { background: #0008; }
+  #edit-history h2 { margin: 0; font-size: 18px; }
+  .history-help { margin: 12px 20px 8px; font-size: 13px; color: var(--muted); }
+  .history-list { list-style: none; margin: 0; padding: 4px 12px 12px; display: grid; gap: 4px; }
+  .history-entry { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left;
+    padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  .history-entry:hover:not(:disabled), .history-entry[aria-pressed="true"] { border-color: var(--soft-line); background: var(--soft, #ffffff0d); }
+  .history-entry[aria-pressed="true"] { border-color: var(--primary-color); }
+  .history-entry:disabled { cursor: default; opacity: 1; }
+  .history-entry strong { display: block; font-size: 14px; font-weight: 500; }
+  .history-entry small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .history-entry.undone strong { color: var(--muted); }
+  .history-badge { flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--soft-line); color: var(--muted); }
+  .history-entry[aria-current] .history-badge { color: var(--primary-color); border-color: var(--primary-color); }
+  .history-confirm { position: sticky; bottom: 0; margin: 0; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--surface); }
+  .history-confirm p { margin: 0 0 10px; font-size: 14px; }
+  .history-confirm div { display: flex; justify-content: flex-end; gap: 8px; }
   .designer-heading-actions .draft-history small { display: none; }
   .colour-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .colour-value { font-size: 11px; font-weight: 500; color: var(--muted); padding: 3px 8px; border-radius: 6px; background: var(--raised); max-width: 55%; overflow: hidden; text-overflow: ellipsis; }

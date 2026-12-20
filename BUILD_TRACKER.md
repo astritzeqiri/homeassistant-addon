@@ -1,5 +1,11 @@
 # Home Assistant Live Activities build tracker
 
+## Integration 0.8.11 release — 2026-12-20
+
+- **Edit history dialog.** Undo/Redo gained a History button (standard editor and designer). It opens a dialog listing the unsaved draft edits newest first, each described ("Changed Name", "Added Progress block", "Reordered blocks", "Edited JSON" …) with the new value when short and its time; the current point and undone edits are marked. Choosing an entry shows a confirmation ("Go back to … This undoes N later edits" or "Redo N edits …") and only Confirm changes the draft; later edits stay redoable until a new edit. Saves and phone tests are not undone.
+- **Verified** on macOS: 30 dashboard Node tests (new history test), reliability/designer/builder/layout Chrome fixtures at desktop and mobile widths (reliability now covers the dialog, cancel, confirm back and forward), 132 HA tests; desktop screenshot of the dialog reviewed. Not checked in the real HA frontend.
+- User authorized the release. Bumped the integration manifest to 0.8.11 and published GitHub release [v0.8.11](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.11). Integration only; no TestFlight build. The household Home Assistant was not updated.
+
 ## Integration 0.8.10 release — 2026-12-20
 
 - User authorized the release. Bumped the integration manifest to 0.8.10 (Advanced customization moved under the phone preview; see the designer section). Published GitHub release [v0.8.10](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.10) from 6fc1fd3 after pushing main and the matching annotated tag. Integration only; no TestFlight build. The household Home Assistant was not updated in this step.

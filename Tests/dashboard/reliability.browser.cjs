@@ -98,6 +98,30 @@ async function exercise() {
   assert(panel.draft.calendars[0].image === '/local/waste/bio.png', 'Artwork chooser sets an actual importable image path');
   click('[data-edit-history="undo"]');
   assert(panel.draft.calendars[0].image === undefined, 'Artwork assignment is undoable');
+  const opened = JSON.stringify(panel.editHistory[0].draft);
+  fill('[data-path="name"]', 'Renamed bins');
+  click('[data-edit-history="list"]');
+  const history = q('#edit-history');
+  assert(history?.open, 'History opens in a dialog');
+  const entries = [...history.querySelectorAll('.history-entry')];
+  assert(entries.length === panel.editHistory.length, 'Every draft edit is listed');
+  assert(entries[0].textContent.includes('Changed Name') && entries[0].textContent.includes('Renamed bins') && entries[0].disabled, 'Newest edit first, described and marked current');
+  assert(entries.at(-1).textContent.includes('Opened the activity'), 'Oldest entry is the opened draft');
+  entries.at(-1).click();
+  assert(!q('#history-confirm').hidden && panel.draft.name === 'Renamed bins', 'Choosing asks for confirmation and changes nothing yet');
+  assert(q('#history-confirm-text').textContent.includes('Go back to'), 'Confirmation explains going back');
+  click('[data-history="cancel"]');
+  assert(q('#history-confirm').hidden && q('#edit-history') && panel.draft.name === 'Renamed bins', 'Cancel keeps the draft and the dialog');
+  q('#edit-history .history-entry:last-of-type'); [...q('#edit-history').querySelectorAll('.history-entry')].at(-1).click();
+  click('[data-history="confirm"]');
+  assert(!q('#edit-history') && JSON.stringify(panel.draft) === opened && panel.historyIndex === 0, 'Confirm restores the chosen point and closes the dialog');
+  assert(!q('[data-edit-history="redo"]').disabled, 'Later edits stay redoable');
+  click('[data-edit-history="list"]');
+  [...q('#edit-history').querySelectorAll('.history-entry')][0].click();
+  assert(q('#history-confirm-text').textContent.startsWith('Redo'), 'Choosing a later edit offers redo');
+  click('[data-history="confirm"]');
+  assert(panel.draft.name === 'Renamed bins', 'History can move forward again');
+  click('[data-edit-history="undo"]');
   const changed = JSON.stringify(panel.draft);
   click('#open-designer'); click('#close-designer');
   assert(JSON.stringify(panel.draft) === changed, 'Mode changes are not history edits');
@@ -109,7 +133,8 @@ async function exercise() {
   assert(q('#designer').scrollWidth <= q('#designer').clientWidth + 1, 'No modal horizontal overflow');
   assert([...root.querySelectorAll('.swatch-field')].filter(node => node.getBoundingClientRect().width).every(node => node.scrollWidth <= node.clientWidth + 1), 'Colour picker fits narrow inspector');
   assert(previews >= before, 'Preview remains functional');
-  document.body.dataset.result = 'PASS swatches/custom/default colour, valid add/preview, undo/redo/shortcuts/typing/JSON/reset, real PNG fallback and artwork selection';
+  if (location.hash === '#history') { click('#close-designer'); fill('[data-path="name"]', 'Bins tonight'); click('[data-edit-history="list"]'); [...q('#edit-history').querySelectorAll('.history-entry')].at(-1).click(); }
+  document.body.dataset.result = 'PASS swatches/custom/default colour, valid add/preview, undo/redo/shortcuts/typing/JSON/reset, history dialog with confirmation, real PNG fallback and artwork selection';
 }
 (async () => {
   let server;
@@ -129,8 +154,9 @@ async function exercise() {
     for (const width of [1600, 500]) {
       const args = ['--headless', '--no-sandbox', '--disable-gpu', '--no-first-run', '--disable-background-networking',
         `--user-data-dir=${path.join(folder, 'chrome-' + width)}`, `--window-size=${width},1120`, '--virtual-time-budget=7000', '--dump-dom'];
-      if (process.env.RELIABILITY_SCREENSHOT && width === 1600) args.push(`--screenshot=${process.env.RELIABILITY_SCREENSHOT}`);
-      args.push(`http://127.0.0.1:${port}/index.html`);
+      const shot = process.env.HISTORY_SCREENSHOT || process.env.RELIABILITY_SCREENSHOT;
+      if (shot && width === 1600) args.push(`--screenshot=${shot}`);
+      args.push(`http://127.0.0.1:${port}/index.html${process.env.HISTORY_SCREENSHOT ? '#history' : ''}`);
       const result = spawnSync(process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args,
         { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
       assert.equal(result.status, 0, result.stderr);
