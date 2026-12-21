@@ -187,13 +187,16 @@ async def test_core(config_path: Path):
             assert not (await stranger("activity/press", **press))["success"], "only the phone's owner"
             assert (await phone("activity/press", **{**press, "button_id": "nope"}))["result"] == {"status": "unsupported"}
             pressed = (await phone("activity/press", **press))["result"]
-            assert pressed == {"status": "done", "ended": False}, pressed
+            assert pressed["status"] == "done" and pressed["ended"] is False, pressed
+            assert pressed["view"]["blocks"][0]["status"] == "Paused", pressed
+            assert [item["id"] for item in pressed["view"]["blocks"][3]["items"]] == ["stop"], pressed
             assert hass.states.get("input_boolean.washer_paused").state == "on"
             assert (await phone("activity/press", **press))["result"] == pressed, "a retried request runs once"
             await hass.async_block_till_done()
             await wait_for(events, 3)
             assert events() == ["start", "update", "update"], "a press skips the update throttle"
             paused = view(transport.requests[-1])
+            assert pressed["view"] == paused, "the press response and pushed result agree"
             assert paused["blocks"][0]["status"] == "Paused"
             assert [item["id"] for item in paused["blocks"][3]["items"]] == ["stop"], "hidden once pressed"
             hidden = await phone("activity/press", **{**press, "request_id": "press-0002"})

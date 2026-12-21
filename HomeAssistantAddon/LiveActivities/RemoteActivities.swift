@@ -356,6 +356,7 @@ final class RemoteActivities {
               let installation = activity.attributes.installationID,
               pressing.insert(lifecycleID).inserted else { return }
         let activityID = activity.id
+        let viewBeforePress = activity.content.state.view
         defer { pressing.remove(lifecycleID) }
         await Self.render(activityID, pressed: buttonID, feedback: nil)
         await hub.reload()
@@ -368,11 +369,13 @@ final class RemoteActivities {
             "button_id": .string(buttonID), "request_id": .string(UUID().uuidString)
         ]
         let feedback: String?
+        var confirmedView: ActivityView?
         do {
             let result = try await Self.sendPress(fields) { fields in
                 try await hub.command(profile, "home_live_activities/activity/press", fields, mayChangeState: true)
             }
             feedback = Self.pressFeedback(result)
+            confirmedView = Self.confirmedView(result, template: activity.attributes.template)
         } catch HAError.commandUncertain {
             feedback = "Home Assistant did not confirm the press."
         } catch HAError.unavailable {
@@ -382,8 +385,9 @@ final class RemoteActivities {
         } catch {
             feedback = "Open the app and sign in to Home Assistant."
         }
-        // Home Assistant pushes the new state itself. Only clear the busy mark here.
-        await Self.render(activityID, pressed: nil, feedback: feedback)
+        // Apply the server-confirmed result even if the follow-up push is delayed.
+        await Self.render(activityID, pressed: nil, feedback: feedback,
+                          confirmedView: confirmedView, expectedView: viewBeforePress)
     }
 
     /// Send one press, and once more with the same request ID if the answer was lost.
@@ -403,13 +407,32 @@ final class RemoteActivities {
         }
     }
 
-    @concurrent private static func render(_ id: String, pressed: String?, feedback: String?) async {
-        guard let activity = Activity<HomeActivity>.activities.first(where: { $0.id == id && !$0.attributes.isDemo }),
-              activity.activityState == .active else { return }
-        var state = activity.content.state
-        guard state.pressed != pressed || state.feedback != feedback else { return }
+    static func confirmedView(_ result: HAJSON, template: String) -> ActivityView? {
+        guard result["status"]?.string == "done", result["ended"] != .bool(true),
+              let value = result["view"],
+              let data = try? JSONEncoder().encode(value),
+              let view = try? JSONDecoder().decode(ActivityView.self, from: data),
+              view.template == template else { return nil }
+        return view
+    }
+
+    nonisolated static func confirmedState(_ current: HomeActivity.ContentState, expectedView: ActivityView?,
+                               confirmedView: ActivityView?, pressed: String?, feedback: String?) -> HomeActivity.ContentState {
+        var state = current
+        // Preserve a newer push that changed the card while the request was in flight.
+        if let confirmedView, state.view == expectedView { state.view = confirmedView }
         state.pressed = pressed
         state.feedback = feedback
+        return state
+    }
+
+    @concurrent private static func render(_ id: String, pressed: String?, feedback: String?,
+                                          confirmedView: ActivityView? = nil, expectedView: ActivityView? = nil) async {
+        guard let activity = Activity<HomeActivity>.activities.first(where: { $0.id == id && !$0.attributes.isDemo }),
+              activity.activityState == .active else { return }
+        let state = confirmedState(activity.content.state, expectedView: expectedView,
+                                   confirmedView: confirmedView, pressed: pressed, feedback: feedback)
+        guard state != activity.content.state else { return }
         await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate,
                                               relevanceScore: activity.content.relevanceScore))
     }

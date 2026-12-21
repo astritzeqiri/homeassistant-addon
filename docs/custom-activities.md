@@ -40,6 +40,8 @@ The [vacuum designer example](examples/designer-vacuum.json) is an importable de
 
 **Button actions.** Each button has a collapsible action card with a Home Assistant action picker, target entity suggestions (comma-separated for multiple targets), typed action-data fields, remembered values and an end-activity switch. Field suggestions come from the selected HA action's definition when available. Remembered values support text, numbers and booleans; action data also supports nested JSON. **Advanced: edit data as JSON** remains available. Changing editor controls preserves existing values and invalid JSON text remains visible until corrected. These edits do not execute actions; saving an enabled definition can affect its automatic run as described above.
 
+A successful non-ending button response can include the freshly rendered `view`, after its Home Assistant action and remembered values have changed. Supporting app builds display that confirmed result directly, clearing the busy mark without waiting for the follow-up push. A different card received while the request was in flight is preserved. Earlier app/integration combinations continue to use pushes. Changes made independently from a Home Assistant dashboard still follow the activity's update interval.
+
 ## Example
 
 ```yaml

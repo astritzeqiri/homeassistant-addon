@@ -94,6 +94,30 @@ struct RemoteActivityContractTests {
         #expect(offline == 1, "only an uncertain answer is retried")
     }
 
+    @Test @MainActor func confirmedPressDisplaysResultWithoutWaitingForPush() throws {
+        let before = DemoSample.waste.view()
+        let after = DemoSample.waste.view(.init(done: true))
+        let encoded = try JSONEncoder().encode(after)
+        let json = try JSONDecoder().decode(HAJSON.self, from: encoded)
+        let response = HAJSON.object(["status": .string("done"), "ended": .bool(false), "view": json])
+        let confirmed = RemoteActivities.confirmedView(response, template: before.template)
+        #expect(confirmed == after)
+        var current = HomeActivity.ContentState(before)
+        current.pressed = "done"
+        let updated = RemoteActivities.confirmedState(current, expectedView: before, confirmedView: confirmed,
+                                                      pressed: nil, feedback: nil)
+        #expect(updated.view == after && updated.pressed == nil)
+        var newer = after
+        newer.accent = "blue"
+        let preserved = RemoteActivities.confirmedState(HomeActivity.ContentState(newer), expectedView: before,
+                                                        confirmedView: confirmed, pressed: nil, feedback: nil)
+        #expect(preserved.view == newer)
+        #expect(RemoteActivities.confirmedView(response, template: "another_activity") == nil)
+        #expect(RemoteActivities.confirmedView(.object(["status": .string("failed"), "view": json]),
+                                              template: before.template) == nil)
+        #expect(RemoteActivities.confirmedView(.object(["status": .string("done")]), template: before.template) == nil)
+    }
+
     @Test @MainActor func demoButtonsMoveTheSampleOn() {
         let step = DemoSample.Step()
         #expect(DemoSample.waste.next(step, pressed: "done")?.done == true)

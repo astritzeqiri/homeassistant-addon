@@ -310,6 +310,12 @@ class Runner:
             if len(run["vars"]) > custom.MAX_VARS:
                 run["vars"] = dict(list(run["vars"].items())[-custom.MAX_VARS:])
             result = {"status": "done", "ended": bool(action.get("end"))}
+            if not action.get("end"):
+                # The caller can display the confirmed result without waiting for APNs.
+                # Render after the service and run variables have both changed.
+                _active, rendered_view = self.render()
+                if not rendered_view.warnings:
+                    result["view"] = rendered_view.content
             custom.remember_press(run, request_id, result)
             if action.get("end"):
                 run["ended"] = True
