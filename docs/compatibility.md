@@ -1,5 +1,7 @@
 # Compatibility and verification plan
 
+Use the [consolidated signed-iPhone acceptance plan](iphone-acceptance.md) for the next physical-device pass. Individual historical delivery observations do not close the platform and interaction checks below.
+
 References checked December 19, 2026. Version support below is the implementation target. Phase 1 passed unsigned builds and ran on iPhone 18 Pro Simulator with iOS 27.2. Physical device acceptance remains pending.
 
 ## Version matrix

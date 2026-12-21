@@ -129,7 +129,7 @@ test('a phone whose previous test has not appeared is reported as held, not as s
     return panel.testNote;
   };
   const mixed = await run([{ device_id: 'a', status: 'accepted_by_provider' }, { device_id: 'b', status: 'start_pending' }]);
-  assert.match(mixed.text, /^Showing on 1 phone for 2 minutes\./);
+  assert.match(mixed.text, /^Start request accepted for 1 phone\. Appearance is not confirmed\./);
   assert.match(mixed.text, /Hall iPhone: Its previous test hasn’t appeared yet, so it wasn’t sent again\./);
   assert.equal(mixed.error, false);
   const held = await run([{ device_id: 'b', status: 'start_pending' }]);

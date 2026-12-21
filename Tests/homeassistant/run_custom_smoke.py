@@ -362,6 +362,12 @@ async def test_core(config_path: Path):
             assert any(item["definition"] == current for item in persisted["activities"])
             assert events()[before_dashboard:] == ["start"], "reload keeps the same run"
             assert persisted["provider"] == {"state": "test", "environment": "development"}, persisted["provider"]
+            evidence = next(item["delivery"] for item in persisted["activities"] if item["id"] == "dryer")
+            assert evidence["activity"][new["device_id"]]["observed_at"]
+            assert evidence["activity"][new["device_id"]]["update_token_ready"]
+            assert evidence["test"] == {}
+            for secret in (P2S, OLD_P2S, UPDATE, SECRET, "fixture-dryer"):
+                assert secret not in json.dumps(evidence)
 
             # Show on my phone: a short start under its own key, ended by a timer, beside the real run.
             denied = await phone("dashboard/test_activity", activity_id="dryer")
@@ -380,6 +386,9 @@ async def test_core(config_path: Path):
                                          content=preview_content))["result"]
             assert ":test-" in tested["result"]["key"] and tested["result"]["seconds"] == 2, tested["result"]
             assert [item["device_id"] for item in tested["result"]["devices"]] == [new["device_id"]], tested["result"]
+            evidence = next(item["delivery"] for item in tested["activities"] if item["id"] == "dryer")
+            assert evidence["test"][new["device_id"]]["observed_at"] is None
+            assert evidence["activity"][new["device_id"]]["observed_at"]
             await wait_for(events, before_dashboard + 2)
             assert events()[before_dashboard:] == ["start", "start"], events()
             assert transport.requests[-1]["body"]["aps"]["attributes"]["template"] == "dryer"

@@ -219,6 +219,41 @@ const deliveryLabels = {
   // A dashboard test the phone has not shown yet; another start would only spend its push-to-start budget.
   start_pending: "Its previous test hasn’t appeared yet, so it wasn’t sent again",
 };
+const deliveryGuidance = {
+  scheduled: ["Requested by Home Assistant", "Waiting for a provider attempt. Refresh to check progress."],
+  accepted_by_provider: ["Accepted by push provider", "Acceptance does not confirm display. In test mode requests are only recorded; Apple delivery is best effort."],
+  awaiting_update_token: ["Waiting for the iPhone’s update token", "The phone has not supplied an update token. Check recent events for the provider result. Open the app to sync; avoid repeated tests. iOS may delay or decline remote starts."],
+  awaiting_push_to_start_token: ["Waiting for the iPhone’s start token", "Open the iPhone app, check Live Activities permission, and register or sync this phone."],
+  start_unconfirmed: ["Start outcome uncertain", "The start may have reached Apple. Open the app to sync and wait; another start could create a duplicate or use the iOS remote-start budget."],
+  observed_on_device: ["Observed by the iPhone app", "The app reported this activity. This is separate from checking what is visible on the Lock Screen."],
+  provider_not_configured: ["Push provider not connected", "Open Integration → Configure to connect the provider."],
+  environment_mismatch: ["App and provider environments differ", "Use production for TestFlight or development for an Xcode Debug build. Check the provider configuration."],
+  live_activities_disabled: ["Live Activities are off", "Enable Live Activities in this app’s iPhone Settings, then open the app to sync."],
+  not_supported_by_app: ["App update needed", "Install an app build that supports this layout, then register the phone again."],
+  push_to_start_token_rejected: ["Start token rejected", "Open the iPhone app to sync a current token before trying again."],
+  update_token_rejected: ["Update token rejected", "Open the iPhone app to reconcile this activity. An ended activity may no longer accept updates."],
+  retry_scheduled: ["Retry scheduled", "Home Assistant will retry within the delivery window. Check provider health; avoid starting another test."],
+  apns_rejected: ["Apple rejected the request", "Check provider diagnostics and the app’s push environment. This request does not confirm phone delivery."],
+  delivery_failed: ["Delivery request failed", "Check provider health and redacted diagnostics before trying again."],
+  ending: ["End requested", "Home Assistant is trying to end the activity. The phone has not necessarily applied the end yet."],
+  ended: ["Lifecycle ended", "No further updates will be sent for this lifecycle."],
+  ended_on_device: ["End reported by the iPhone", "The app reported that this activity ended."],
+  dismissed_on_device: ["Dismissal reported by the iPhone", "If the activity is still eligible, use Show again in the iPhone app."],
+  start_window_closed: ["Start window expired", "The start was not completed before its deadline. Check phone readiness before the next run."],
+  expired_without_update_token: ["Expired without an update token", "The phone never supplied an update token before expiry. Open the app and check its permissions and connectivity."],
+  device_removed: ["Phone registration removed", "Register the phone again if it should receive future activities."],
+  update_held: ["Update waiting for its interval", "Home Assistant is limiting update frequency. The latest content will be sent when eligible."],
+  start_pending: ["Previous test still unconfirmed", "No new start was sent. Open the app to sync and allow the previous test to finish; repeated starts can exhaust the iOS budget."],
+};
+
+function deliveryInfo(state) {
+  return deliveryGuidance[state] || [words(state || "unknown"), "Refresh for current evidence. Check provider health and the phone’s app status if this persists."];
+}
+
+function displayTime(value) {
+  const date = new Date(value);
+  return value && Number.isFinite(date.getTime()) ? date.toLocaleString() : "Not recorded";
+}
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -722,7 +757,7 @@ class HomeLiveActivities extends HTMLElement {
     this.find("summary").innerHTML = `
       <section class="summary-card">
         <div class="summary-icon">${icon("cellphone")}</div>
-        <div><span>Phones</span><strong>${devices.length} registered</strong><small>${ready.length} activity ready · ${notifyReady} notification ready</small></div>
+        <div><span>Phones</span><strong>${devices.length} registered</strong><small>${ready.length} pass phone checks · ${notifyReady} notification ready</small></div>
         <button class="summary-link" id="manage-phones" aria-haspopup="dialog">Manage phones ${icon("arrow-right")}</button>
       </section>
       <section class="summary-card">
@@ -768,7 +803,17 @@ class HomeLiveActivities extends HTMLElement {
     return { state, label, note };
   }
 
-  // A checklist from installation to an activity on a phone. It disappears once every step is done.
+  phoneReadiness(device) {
+    return [
+      { title: "Layout support", done: Boolean(device.supports_custom), detail: "Update the iPhone app, then register it again." },
+      { title: "Live Activities permission", done: Boolean(device.activities_enabled), detail: "Enable Live Activities in this app’s iPhone Settings, then open the app to sync." },
+      { title: "Start token", done: Boolean(device.token_ready), detail: "Open the iPhone app and register or sync this phone." },
+      { title: "Push environment", done: Boolean(this.data.provider_environment) && device.environment === this.data.provider_environment,
+        detail: "Match the provider to the app: production for TestFlight, development for an Xcode Debug build. Open Integration → Configure." },
+    ];
+  }
+
+  // Keep readiness available after setup; these checks do not prove delivery.
   renderSetup(readyPhones) {
     const { state } = this.data.provider || {};
     const connected = state === "apple" || state === "test";
@@ -782,28 +827,33 @@ class HomeLiveActivities extends HTMLElement {
       { done: state === "apple", title: "Add the Apple push key",
         detail: "Until then the provider runs in test mode and nothing reaches a phone. Choose Configure → Add or replace the APNs key.",
         action: connected && this.data.provider_addon ? configure("Add key") : "" },
-      { done: readyPhones > 0, title: "Register an iPhone",
-        detail: this.data.devices.length
-          ? "A phone is registered but cannot show activities yet. Manage phones shows why."
-          : "In the iPhone app, sign in to this server and select Register this iPhone.",
+      { done: this.data.devices.length > 0, title: "Register an iPhone",
+        detail: "In the iPhone app, sign in to this server and select Register this iPhone.",
         action: this.data.devices.length ? `<button type="button" class="setup-link" data-manage-phones>Manage phones ${icon("arrow-right")}</button>` : "" },
+      ...[0, 1, 2, 3].map((index) => ({
+        done: this.data.devices.length > 0 && this.data.devices.every((device) => this.phoneReadiness(device)[index].done),
+        title: ["Every phone supports the layout", "Live Activities allowed on every phone", "Every phone has a start token", "App and provider environments match"][index],
+        detail: this.data.devices.length ? `${readyPhones} of ${this.data.devices.length} phones ready to request delivery. Manage phones explains each failed check.` : "Register a phone to check this.",
+        action: this.data.devices.length ? `<button type="button" class="setup-link" data-manage-phones>Manage phones ${icon("arrow-right")}</button>` : "",
+      })),
       { done: this.data.activities.length > 0, title: "Create an activity",
         detail: "Start from a preset, then send the preview to your phone to try it.",
         action: `<button type="button" class="setup-link" data-new>New activity ${icon("arrow-right")}</button>` },
     ];
     const done = steps.filter((step) => step.done).length;
     const setup = this.find("setup");
-    setup.hidden = done === steps.length;
-    if (setup.hidden) return void setup.replaceChildren();
+    const expanded = setup.querySelector?.("details")?.open ?? done !== steps.length;
+    setup.hidden = false;
     setup.innerHTML = `
-      <div class="setup-head"><h2 id="setup-title">Get Live Activities on your iPhone</h2><span>${done} of ${steps.length} done</span></div>
+      <details ${expanded ? "open" : ""}><summary class="setup-head"><h2 id="setup-title">Delivery readiness</h2><span>${done} of ${steps.length} checks passed ${icon("chevron-down")}</span></summary>
+      <p class="muted">Readiness allows a delivery request; it does not confirm an activity appeared. Phone checks reflect the app’s last sync.</p>
       <ol>${steps.map((step) => `
         <li class="${step.done ? "done" : "todo"}">
           <span class="setup-mark" aria-hidden="true">${icon(step.done ? "check-circle" : "circle-outline")}</span>
           <div><strong>${step.title}</strong><span class="visually-hidden">${step.done ? "Done" : "To do"}</span>
             ${step.done ? "" : `<small>${step.detail}</small>`}</div>
           ${step.done ? "" : step.action}
-        </li>`).join("")}</ol>`;
+        </li>`).join("")}</ol></details>`;
   }
 
   renderPhones() {
@@ -816,6 +866,11 @@ class HomeLiveActivities extends HTMLElement {
             <strong>${esc(device.name)}</strong>
             <small>${esc(device.owner || "Unknown user")} · iOS ${esc(device.os_version)}${device.renamed ? " · App name: " + esc(device.app_name) : ""}</small>
             <small>${esc(this.phoneStatus(device))} · Notifications: ${esc(this.notificationStatus(device))}</small>
+            <details class="phone-readiness"><summary>Delivery checks</summary>
+              <p class="muted">Last app sync: ${esc(displayTime(device.updated_at))}. Open the iPhone app to refresh permissions and tokens.</p>
+              <ul>${this.phoneReadiness(device).map((check) => `<li><strong>${check.done ? "Passed" : "Needs attention"}: ${esc(check.title)}</strong>${check.done ? "" : `<p>${esc(check.detail)}</p>`}</li>`).join("")}</ul>
+              <a href="${INTEGRATION}">Open integration settings</a>
+            </details>
             ${device.last_notification ? `<small>Last notification: ${esc(words(device.last_notification.status))}</small>` : ""}
             ${device.notify_action ? `<small>Action: <code>${esc(device.notify_action)}</code></small>` : ""}
           </div>
@@ -979,6 +1034,7 @@ class HomeLiveActivities extends HTMLElement {
           </div>
           <div id="phone"></div>
           <p id="preview-fit" class="preview-message" role="status"></p>
+          <div id="preview-guidance" class="preview-guidance" hidden></div>
           <p class="preview-message preview-help">Same server-rendered layout as the phone. iOS fonts, symbols and system sizing can differ. Requires the app’s adaptive layout update.</p>
           <ul id="warnings" class="warnings"></ul>
           ${item ? `<div class="test-run">
@@ -1933,10 +1989,30 @@ class HomeLiveActivities extends HTMLElement {
 
   delivery(item) {
     const states = item.status.devices || {};
+    const groups = item.delivery || {};
+    const phoneName = (id) => this.data.devices.find((device) => device.id === id)?.name || "Unregistered phone";
+    const records = (group) => Object.entries(groups[group] || {}).map(([id, record]) => {
+      const [label, help] = deliveryInfo(record.state);
+      const observed = record.observed_at
+        ? `Last app observation: ${displayTime(record.observed_at)} · ${words(record.device_state || "unknown")}.`
+        : "No observation reported by the iPhone app for this lifecycle.";
+      return `<article class="delivery-phone"><h4>${esc(phoneName(id))}</h4>
+        <p><strong>${esc(label)}</strong></p><p>${esc(help)}</p>
+        <p class="muted">${esc(observed)} Update token: ${record.update_token_ready ? "registered" : "missing"}.</p>
+        ${record.ended_at ? `<p>Server lifecycle closed: ${esc(displayTime(record.ended_at))}. This does not confirm removal from the Lock Screen.</p>` : ""}
+        <details><summary>Recent delivery events</summary>
+          <p>Request: ${esc(displayTime(record.requested_at))} · Deadline: ${esc(displayTime(record.deadline))}</p>
+          <ol class="delivery-events">${(record.events || []).map((event) => `<li><time>${esc(displayTime(event.at))}</time> <span>${esc(deliveryInfo(event.state)[0])}</span></li>`).join("")}</ol>
+          <p class="muted">Times use your browser’s time zone. Recent events are retained for a limited time. Provider acceptance confirms a request only; test mode records requests without contacting Apple.</p>
+        </details></article>`;
+    }).join("");
+    const activity = records("activity");
+    const test = records("test");
     return `<section class="delivery" id="delivery">
       <h3>Delivery status</h3><p class="status-text">${esc(item.enabled ? words(item.status.state) : "Disabled")}</p>
-      ${Object.entries(states).map(([id, state]) => `<div><span>${esc(this.data.devices.find((device) =>
-        device.id === id)?.name || "Unregistered phone")}</span><small>${esc(words(state))}</small></div>`).join("")}
+      <p class="muted">Home Assistant’s run state, provider acceptance and the app’s observation are separate evidence. Refresh to check for new observations.</p>
+      ${activity ? `<h4>Current automatic run</h4>${activity}` : Object.entries(states).map(([id, state]) => `<article class="delivery-phone"><h4>${esc(phoneName(id))}</h4><p>${esc(deliveryInfo(state)[0])}</p><p>${esc(deliveryInfo(state)[1])}</p></article>`).join("") || '<p>No automatic delivery request recorded for this run.</p>'}
+      ${test ? `<h4>Latest preview test per phone</h4>${test}` : ""}
     </section>`;
   }
 
@@ -2024,7 +2100,8 @@ class HomeLiveActivities extends HTMLElement {
   }
 
   previewBlocks(blocks, accent, density) {
-    const draw = (block, index) => this.decorateDesignerBlock(this.previewBlock(block, accent, density), index);
+    const draw = (block, index) => this.decorateDesignerBlock(this.previewBlock(block, accent, density)
+      .replace(/^<([a-z][a-z0-9-]*)/, `<$1 data-preview-block="${index}"`), index);
     return blocks.map((block, index) => {
       if (density > 0 && block.type === "progress" && blocks[index + 1]?.type === "timer") {
         return `<div class="pv-work">${draw(block, index)}<div>${draw(blocks[index + 1], index + 1)}</div></div>`;
@@ -2069,6 +2146,25 @@ class HomeLiveActivities extends HTMLElement {
     status.textContent = overflow
       ? `Too much content: about ${Math.ceil(height + padding)} / ${policy.max_height} pt, even at the tightest layout. Shorten text or remove rows/blocks; the phone may clip this content.`
       : `${layoutNames[chosen]} layout · about ${Math.min(policy.max_height, Math.ceil(height + padding))} / ${policy.max_height} pt${chosen ? " · Secondary subtitles hidden" : ""}`;
+    const guidance = this.find("preview-guidance");
+    if (guidance) {
+      guidance.hidden = !overflow;
+      const blocks = this.previewResult?.content?.blocks || [];
+      const largest = [...variants[chosen].querySelectorAll("[data-preview-block]")].map((node) => ({
+        index: Number(node.dataset.previewBlock), height: node.getBoundingClientRect().height / (scale || 1),
+      })).sort((a, b) => b.height - a.height).slice(0, 3);
+      guidance.innerHTML = overflow ? `<p>Reduce about ${Math.ceil(height - budget)} pt. Largest visible blocks (approximate; shared rows and spacing also affect fit):</p><ul>${largest.map(({ index, height }) => {
+        const block = blocks[index] || {};
+        const path = this.previewResult?.block_paths?.[index];
+        const source = /^blocks\.(\d+)$/.exec(path || "");
+        const position = source ? `Block ${Number(source[1]) + 1}` : `Preview block ${index + 1}`;
+        const suggestion = { header: "Shorten the title or status.", text: "Shorten this text or use Caption style.",
+          rows: "Remove a detail row or shorten its labels and values.", tiles: "Shorten tile titles or show fewer tiles.",
+          buttons: "Shorten button labels or show fewer buttons.", columns: "Shorten text or remove an item in these columns.",
+          progress: "Shorten or remove the progress label.", timer: "Shorten or remove the timer label." }[block.type] || "Consider removing this block.";
+        return `<li><strong>${esc(position)} · ${esc(blockNames[block.type] || block.type)} · about ${Math.ceil(height)} pt</strong> ${esc(suggestion)}</li>`;
+      }).join("")}</ul><p>Changes stay in your draft. Compare the updated preview before saving; fonts and icons can differ on iPhone.</p>` : "";
+    }
     const meter = this.find("designer-budget");
     if (meter) { meter.max = policy.max_height; meter.value = Math.min(height + padding, policy.max_height); meter.classList.toggle("over-budget", overflow); }
     card.dataset.density = chosen;
@@ -2239,7 +2335,7 @@ class HomeLiveActivities extends HTMLElement {
       this.notice(!accepted ? deliveryLabels[status] || words(status || "delivery failed")
         : this.data.provider?.state === "test"
           ? "The push provider is in test mode, so it recorded the notification and nothing reaches the phone. Add the Apple push key to deliver."
-          : "Sent to Apple. It should appear on the phone within a few seconds.", !accepted);
+          : "The provider accepted the notification request. Delivery to the phone is not confirmed.", !accepted);
     } catch (error) {
       this.notice(error.message || "Could not send the test notification.", true);
     } finally {
@@ -2256,11 +2352,11 @@ class HomeLiveActivities extends HTMLElement {
       this.renderOverview();
       this.renderPhones();
       const status = answer.result?.status;
-      const accepted = ["accepted_by_provider", "start_unconfirmed", "awaiting_update_token"].includes(status);
-      this.notice(!accepted ? deliveryLabels[status] || words(status || "delivery failed")
+      const accepted = ["accepted_by_provider", "awaiting_update_token"].includes(status);
+      this.notice(!accepted ? `${deliveryInfo(status)[0]}. ${deliveryInfo(status)[1]}`
         : this.data.provider?.state === "test"
           ? "The push provider is in test mode, so it recorded the Live Activity and nothing reaches the phone. Add the Apple push key to deliver."
-          : "Sent to Apple. The Live Activity should appear on the Lock Screen and end on its own in two minutes.", !accepted);
+          : "The provider accepted the start request. Appearance on the Lock Screen is not confirmed. The test ends after two minutes; avoid repeated starts while waiting.", !accepted);
     } catch (error) {
       this.notice(error.message || "Could not send the test Live Activity.", true);
     } finally {
@@ -2283,18 +2379,24 @@ class HomeLiveActivities extends HTMLElement {
       this.data = answer;
       this.renderOverview();
       this.renderPhones();
+      const selected = this.data.activities?.find((item) => item.id === this.selected);
+      if (selected && this.find("delivery")) this.find("delivery").outerHTML = this.delivery(selected);
       const phones = answer.result.devices;
       const name = (id) => this.data.devices.find((device) => device.id === id)?.name || "A phone";
-      const blocked = phones.filter((phone) => deliveryLabels[phone.status]);
-      const sent = phones.length - blocked.length;
+      const accepted = phones.filter((phone) => ["accepted_by_provider", "awaiting_update_token", "observed_on_device"].includes(phone.status));
+      const pending = phones.filter((phone) => ["scheduled", "awaiting_push_to_start_token", "retry_scheduled", "start_unconfirmed"].includes(phone.status));
+      const blocked = phones.filter((phone) => !accepted.includes(phone) && !pending.includes(phone));
       const lines = [];
-      if (sent && this.data.provider?.state === "test") {
+      if (accepted.length && this.data.provider?.state === "test") {
         lines.push("Recorded in test mode, so nothing reaches a phone. Add the Apple push key to deliver.");
-      } else if (sent) {
-        lines.push(`Showing on ${plural(sent, "phone")} for 2 minutes. Its buttons don’t run during a test.`);
+      } else if (accepted.length) {
+        lines.push(`Start request accepted for ${plural(accepted.length, "phone")}. Appearance is not confirmed. The test ends after 2 minutes; its buttons don’t run.`);
       }
-      blocked.forEach((phone) => lines.push(`${name(phone.device_id)}: ${deliveryLabels[phone.status]}.`));
-      this.testNote = { text: lines.join(" "), error: !sent };
+      pending.forEach((phone) => lines.push(`${name(phone.device_id)}: ${deliveryInfo(phone.status).join(". ")}`));
+      // Unknown/failure states must never count as a successful start.
+      blocked.forEach((phone) => lines.push(`${name(phone.device_id)}: ${deliveryLabels[phone.status]
+        ? deliveryLabels[phone.status] + "." : deliveryInfo(phone.status).join(". ")}`));
+      this.testNote = { text: lines.join(" ") || "No phone delivery results returned.", error: !accepted.length };
     } catch (error) {
       this.testNote = { text: error.message || "Could not start the test.", error: true };
     } finally {
@@ -3515,8 +3617,22 @@ const styles = `
   .sf { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; }
   .sf ha-icon { --mdc-icon-size: 16px; }
   .delivery { padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--line); }
-  .delivery div { display: flex; justify-content: space-between; gap: 8px; }
-  .delivery div, .status-text { font-size: 13px; margin-top: 5px; }
+  .delivery, .status-text { font-size: 13px; }
+  .delivery > p, .delivery-phone p { margin: 6px 0; }
+  .delivery h4 { margin: 14px 0 6px; }
+  .delivery-phone { padding: 0 0 12px; border-bottom: 1px solid var(--soft-line); }
+  .delivery summary, .phone-readiness summary, .setup summary { cursor: pointer; min-height: 32px; }
+  .delivery-events { padding-left: 22px; }
+  .delivery-events li { margin: 8px 0; }
+  .delivery-events time { color: var(--muted); margin-right: 6px; }
+  .phone-readiness { font-size: 13px; margin: 8px 0; }
+  .phone-readiness ul { padding-left: 20px; }
+  .phone-readiness li { margin: 8px 0; }
+  .phone-readiness p { margin: 4px 0; }
+  .phone-readiness li strong { font-size: 13px; }
+  .preview-guidance { font-size: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+  .preview-guidance ul { padding-left: 20px; }
+  .preview-guidance li { margin: 8px 0; }
   #notice { margin-top: 12px; color: var(--muted); }
   #notice:empty { display: none; }
   .error, #notice.error { color: var(--error); overflow-wrap: anywhere; }

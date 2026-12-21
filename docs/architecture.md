@@ -219,7 +219,7 @@ The initial scope assumes a personal TestFlight pilot with one recipient and iOS
 
 ## Image paths
 
-Optional tile images use a path in the existing version-2 content format. The app advertises layout capability 3; layout 2 remains the minimum because it can ignore the optional image and draw its symbol/title fallback. The host app prefetches same-installation `/local/` raster images through its verified HA sessions into an installation-scoped App Group cache. The rendering extension reads that cache without networking. Presentation-sized copies of the four bin images cover cold starts before the first sync. See [image paths and caching](activity-images.md). Production App Group provisioning and signed-device rendering remain to be verified before an eventual TestFlight upload.
+Optional tile images use a path in the existing version-2 content format. The app advertises layout capability 3; layout 2 remains the minimum because it can ignore the optional image and draw its symbol/title fallback. The host app prefetches same-installation `/local/` raster images through its verified HA sessions into an installation-scoped App Group cache. The rendering extension reads that cache without networking. Presentation-sized copies of the four bin images cover cold starts before the first sync. See [image paths and caching](activity-images.md). The build tracker records production App Group entitlement/profile verification and successful TestFlight uploads. Signed-device cache sharing and rendering remain open in the [acceptance plan](iphone-acceptance.md).
 
 ## Managed provider setup
 

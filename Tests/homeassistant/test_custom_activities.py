@@ -483,6 +483,61 @@ class LifecycleTests(TestCase):
         self.assertEqual(minischema.validate(json.loads(json.dumps(self.engine.data)), schema("registry-storage.v1")), [])
 
 
+class DeliveryEvidenceTests(TestCase):
+    def test_current_run_and_latest_test_are_separate_and_use_fresh_device_evidence(self):
+        engine, provider, clock = make()
+        device = run(phone(engine))
+        runs = engine.data["custom"]["runs"]
+        defn = definition()
+        status = run(custom.reconcile(engine, defn, runs, active=True, content=content(), now=clock()))
+        record = engine.record(device, status["run"])
+        first = custom.delivery_status(engine, defn, runs)["activity"][device]
+        self.assertEqual(first["state"], "awaiting_update_token")
+        self.assertIsNone(first["observed_at"])
+        self.assertIn("accepted_by_provider", [event["state"] for event in first["events"]])
+        clock.advance(seconds=1)
+        run(engine.associate(USER, device, record["lifecycle_id"], activitykit_id="private-activity-id",
+                             token="cd" * 32, state="active"))
+        # No runner reconciliation: the dashboard must still see the new observation.
+        self.assertEqual(status["devices"][device], "awaiting_update_token")
+        test = run(custom.start_test(engine, defn, content(), clock()))
+        snapshot = custom.delivery_status(engine, defn, runs)
+        self.assertEqual(snapshot["activity"][device]["state"], "observed_on_device")
+        self.assertTrue(snapshot["activity"][device]["update_token_ready"])
+        self.assertEqual(snapshot["activity"][device]["observed_at"], contract.iso(clock()))
+        self.assertIsNone(snapshot["test"][device]["observed_at"])
+        run(custom.end_tests(engine, clock(), test["key"]))
+        clock.advance(seconds=3)
+        run(custom.start_test(engine, defn, content(), clock()))
+        self.assertEqual(custom.delivery_status(engine, defn, runs)["test"][device]["requested_at"], contract.iso(clock()))
+        self.assertEqual(custom.delivery_status(engine, definition(id="other"), runs), {"activity": {}, "test": {}})
+        record["history"][-1]["detail"] = "private-provider-detail"
+        text = json.dumps(custom.delivery_status(engine, defn, runs))
+        for secret in ("private-provider-detail", "private-activity-id", "cd" * 32, "ab" * 32, record["lifecycle_id"]):
+            self.assertNotIn(secret, text)
+        self.assertNotIn("content", text)
+
+    def test_restore_does_not_inherit_the_previous_lifecycles_delivery_events(self):
+        engine, _, clock = make()
+        device = run(phone(engine))
+        runs = engine.data["custom"]["runs"]
+        defn = definition()
+        key = run(custom.reconcile(engine, defn, runs, active=True, content=content(), now=clock()))["run"]
+        record = engine.record(device, key)
+        lifecycle = record["lifecycle_id"]
+        run(engine.associate(USER, device, lifecycle, activitykit_id="fixture", token=None, state="dismissed"))
+        clock.advance(seconds=10)
+        run(engine.restore(USER, device, lifecycle, content()))
+        evidence = custom.delivery_status(engine, defn, runs)["activity"][device]
+        self.assertEqual(evidence["requested_at"], contract.iso(clock()))
+        self.assertIsNone(evidence["observed_at"])
+        self.assertIsNone(evidence["ended_at"])
+        self.assertNotIn("dismissed_on_device", [event["state"] for event in evidence["events"]])
+        # Bounded history can lose the initial request; never invent a timestamp.
+        record["history"] = record["history"][-1:]
+        self.assertIsNone(custom.delivery_status(engine, defn, runs)["activity"][device]["requested_at"])
+
+
 class CapabilityTests(TestCase):
     def test_old_registrations_are_sent_nothing(self):
         from harness import storage

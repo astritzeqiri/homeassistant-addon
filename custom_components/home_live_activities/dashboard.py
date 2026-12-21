@@ -69,6 +69,8 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
                 **item,
                 "source": "dashboard" if item["id"] in runtime.custom.managed else "yaml",
                 "definition": runtime.custom.definitions[item["id"]],
+                "delivery": custom.delivery_status(runtime.engine, runtime.custom.definitions[item["id"]],
+                                                   registry["custom"]["runs"]),
             }
             for item in activities["activities"]
         ],

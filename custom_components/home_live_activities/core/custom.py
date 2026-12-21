@@ -798,6 +798,36 @@ def is_test_key(key: str) -> bool:
 TEST_PENDING = "start_pending"
 
 
+def delivery_status(engine: Engine, definition: dict[str, Any], runs: dict[str, Any]) -> dict[str, Any]:
+    """Admin-only delivery evidence, without payloads, tokens or provider details.
+
+    Keep the current automatic run separate from the latest test on each phone.
+    Read live records rather than the runner's last (possibly throttled) status.
+    History is bounded by the engine; it is not a complete delivery audit log.
+    """
+    result: dict[str, Any] = {"activity": {}, "test": {}}
+    key = (runs.get(definition["id"]) or {}).get("key")
+    prefix = f"custom:{definition['id']}{TEST_MARK}"
+    for record in sorted(engine.data["activities"].values(), key=lambda item: item["created_at"]):
+        group = "activity" if record["activity_key"] == key else "test" if record["activity_key"].startswith(prefix) else None
+        if group is None:
+            continue
+        history = record.get("history", [])
+        # Restore reuses the business record, but starts a new device lifecycle.
+        start = next((index for index in range(len(history) - 1, -1, -1)
+                      if history[index]["status"] == "scheduled"), None)
+        recent = history[start:] if start is not None else history
+        result[group][record["device_id"]] = {
+            "state": record["status"], "phase": record["phase"],
+            "requested_at": history[start]["at"] if start is not None else None,
+            "observed_at": record.get("observed_at"), "device_state": record.get("device_state"),
+            "ended_at": record.get("ended_at"), "deadline": record["deadline"],
+            "update_token_ready": bool(record.get("update_token")),
+            "events": [{"at": entry["at"], "state": entry["status"]} for entry in recent],
+        }
+    return result
+
+
 def _pending_test(engine: Engine, definition: dict[str, Any], device_id: str) -> bool:
     """Whether an earlier test of this activity has not yet been confirmed on this phone.
 

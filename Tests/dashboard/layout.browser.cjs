@@ -58,11 +58,15 @@ async function checkLayout() {
   panel.renderPreview({ content: { blocks: Array.from({ length: 8 }, () => ({ type: 'text', style: 'title',
     text: 'This much long text cannot fit into a small Live Activity card' })) } });
   assert(panel.fitPreview().overflow, 'Oversized layout reports overflow');
+  assert(!get('preview-guidance').hidden && get('preview-guidance').textContent.includes('Largest visible blocks'), 'Overflow identifies largest blocks');
+  assert(get('preview-guidance').textContent.includes('Caption style') && get('preview-guidance').textContent.includes('Preview block'), 'Guidance suggests concrete edits with honest provenance');
+  assert(get('preview-guidance').querySelectorAll('li').length === 3, 'Guidance ranks the three largest blocks');
   get('preview-text').value = 'normal';
   for (const surface of ['lock', 'expanded']) {
     get('preview-surface').value = surface;
     panel.renderPreview({ content: test });
     assert(!panel.fitPreview().overflow, 'Dashboard test fits');
+    assert(get('preview-guidance').hidden && !get('preview-guidance').textContent, 'Guidance clears when the layout fits');
     const visible = panel.shadowRoot.querySelector('.pv-content:not([hidden])');
     assert(visible.textContent.includes('Press me') && visible.textContent.includes('Dashboard'), 'Final action and row retained');
     const shorter = structuredClone(vacuum);
@@ -81,6 +85,46 @@ async function checkLayout() {
   assert(Number(panel.shadowRoot.querySelector('.phone').style.zoom) < 1, 'Narrow sidebar scales phone');
   get('phone').style.width = '';
   await new Promise(resolve => setTimeout(resolve, 100));
+  // Readiness and delivery evidence share the real responsive dashboard.
+  const readyPhone = { id: 'fixture-ready', name: 'Ready fixture phone', os_version: '18.2', supports_custom: true,
+    activities_enabled: true, token_ready: true, environment: 'production', notifications: 'ready', updated_at: '2026-12-21T12:00:00Z' };
+  const needsSetup = { ...readyPhone, id: 'fixture-setup', name: 'Needs setup', supports_custom: false,
+    activities_enabled: false, token_ready: false, environment: 'development' };
+  const evidence = { state: 'awaiting_update_token', phase: 'active', update_token_ready: false,
+    requested_at: '2026-12-21T12:00:00Z', deadline: '2026-12-21T12:02:00Z',
+    events: [{ at: '2026-12-21T12:00:00Z', state: 'scheduled' }, { at: '2026-12-21T12:00:00Z', state: 'accepted_by_provider' }] };
+  const item = { id: 'vacuum', name: 'Vacuum', enabled: true, source: 'dashboard', definition,
+    status: { state: 'active', devices: {} }, delivery: { activity: { [readyPhone.id]: evidence },
+      test: { [readyPhone.id]: { ...evidence, state: 'start_unconfirmed' } } } };
+  Object.assign(panel.data, { devices: [readyPhone, needsSetup], activities: [item], max_activities: 20,
+    provider_environment: 'production', provider: { state: 'apple' } });
+  panel.renderOverview(); panel.renderPhones();
+  assert(get('setup').textContent.includes('4 of 8 checks passed'), 'Partial readiness includes every phone');
+  get('setup').querySelector('[data-manage-phones]').click();
+  assert(get('phones').open, 'Readiness opens phone management');
+  const phoneChecks = get('phones-content').querySelectorAll('.phone-readiness');
+  phoneChecks.forEach(node => { node.open = true; });
+  assert(phoneChecks[1].querySelectorAll('li').length === 4 && phoneChecks[1].textContent.includes('Needs attention'), 'Each failing phone check explains how to recover');
+  assert(get('phones').scrollWidth <= get('phones').clientWidth + 1, 'Phone readiness fits dialog width');
+  get('close-phones').click();
+  get('delivery').outerHTML = panel.delivery(item);
+  const delivery = get('delivery');
+  delivery.querySelectorAll('details').forEach(node => { node.open = true; });
+  assert(delivery.textContent.includes('Current automatic run') && delivery.textContent.includes('Latest preview test per phone'), 'Separate run/test evidence');
+  assert(delivery.textContent.includes('No observation reported') && delivery.querySelectorAll('time').length === 4, 'Unconfirmed evidence and timestamped events visible');
+  assert(delivery.scrollWidth <= delivery.clientWidth + 1, 'Delivery timeline fits narrow editor');
+  panel.data.devices = [readyPhone];
+  panel.renderOverview();
+  assert(!get('setup').hidden && get('setup').textContent.includes('8 of 8 checks passed'), 'Completed readiness stays available');
+  if (location.hash === '#delivery') {
+    // Focus the actual components for review, avoiding nested editor scrolling.
+    const main = panel.shadowRoot.querySelector('main');
+    main.replaceChildren(get('setup'), delivery);
+    main.style.maxWidth = '760px';
+    window.scrollTo(0, 0);
+    document.body.dataset.result = 'PASS delivery screenshot';
+    return;
+  }
   // Sending uses the selected visible snapshot, including demo data, without another live render.
   panel.renderOverview = () => {};
   panel.renderPhones = () => {};
@@ -116,7 +160,8 @@ try {
   for (const width of [1440, 500]) {
     const result = spawnSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-background-networking',
       '--no-first-run', `--user-data-dir=${path.join(directory, 'chrome-' + width)}`, `--window-size=${width},1120`,
-      '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
+      '--virtual-time-budget=3000', '--dump-dom', ...(process.env.LAYOUT_SCREENSHOT ? [`--screenshot=${process.env.LAYOUT_SCREENSHOT.replace(/\.png$/, '')}-${width}.png`] : []),
+      `file://${file}${process.env.LAYOUT_SCREENSHOT ? '#delivery' : ''}`], { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
     assert.equal(result.status, 0, result.stderr);
     const report = result.stdout.match(/data-result="([^"]*)"/)?.[1];
     assert.ok(report?.startsWith('PASS'), report || 'Browser fixture did not finish');
