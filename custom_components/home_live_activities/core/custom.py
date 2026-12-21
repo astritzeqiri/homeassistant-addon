@@ -23,6 +23,7 @@ button that ends it) it stays ended until the next run.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -744,16 +745,15 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
         hold_until = None
     retry_at = None
     results: dict[str, str] = {}
-    sent = False
+    sending: dict[str, Any] = {}
     for device_id in phones:
         record = engine.record(device_id, key)
         if record is None:
             if now >= deadline:
                 results[device_id] = "run_over"
                 continue
-            result = await engine.start(_request("start", device_id, key, now, content=content,
-                                                 deadline=contract.iso(deadline)))
-            sent = True
+            sending[device_id] = engine.start(_request("start", device_id, key, now, content=content,
+                                                       deadline=contract.iso(deadline)))
         elif record["phase"] in ("starting", "active"):
             if same_content(record["content"], content):
                 results[device_id] = record["status"]
@@ -762,16 +762,20 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
                 retry_at = hold_until
                 results[device_id] = "update_held"
                 continue
-            result = await engine.update(_request("update", device_id, key, now, content=content))
-            sent = True
+            sending[device_id] = engine.update(_request("update", device_id, key, now, content=content))
         else:
             results[device_id] = record["status"] if record["phase"] == "ending" else "ended"
-            continue
+    # At the same time, so one phone's slow push does not hold up the others.
+    answers = await asyncio.gather(*sending.values(), return_exceptions=True)
+    for answer in answers:
+        if isinstance(answer, BaseException):
+            raise answer
+    for device_id, result in zip(sending, answers):
         results[device_id] = result.get("delivery", result["status"])
     for record in engine.open_records("custom"):
         if record["activity_key"] == key and record["device_id"] not in phones:
             await engine.end(_request("end", record["device_id"], key, now))
-    if sent:
+    if sending:
         run["sent_at"] = contract.iso(now)
     status: dict[str, Any] = {"state": "active", "run": key, "devices": results}
     if retry_at:

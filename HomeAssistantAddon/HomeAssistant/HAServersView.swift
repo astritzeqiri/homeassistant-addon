@@ -5,6 +5,7 @@ struct HAServersView: View {
     @Environment(RemoteActivities.self) private var remote
     @State private var path: [UUID] = []
     @State private var onboarding = false
+    @State private var added: HAProfile?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -44,8 +45,15 @@ struct HAServersView: View {
             .navigationDestination(for: UUID.self) { id in
                 HAServerView(home: home, id: id)
             }
-            .sheet(isPresented: $onboarding) {
+            // Set up after the sheet has closed, so the question about notifications can appear.
+            // If it fails, the server screen says why and offers to register again.
+            .sheet(isPresented: $onboarding, onDismiss: {
+                guard let profile = added else { return }
+                added = nil
+                Task { try? await remote.register(profile) }
+            }) {
                 HAOnboardingView(home: home, request: .new) { profile in
+                    added = profile
                     path.append(profile.id)
                 }
             }

@@ -120,6 +120,27 @@ struct HomeAssistantConnectionTests {
         #expect(observed == ["home.example.org:/auth/token", "home.example.org:/api/config"])
     }
 
+    @Test @MainActor func untrustedHomeAddressFallsBackToTheRemoteOne() async throws {
+        let fixture = try Fixture()
+        // Both are refused before a WebSocket opens, so nothing leaves the fixture.
+        for (failure, expected) in [(URLError.Code.serverCertificateUntrusted, ["home.example.org", "remote.example.org"]),
+                                    (.cannotConnectToHost, ["home.example.org", "remote.example.org"])] {
+            let hosts = HostLog()
+            let client = fixture.client(HATransport { request in
+                let host = request.url?.host ?? ""
+                await hosts.add(host)
+                throw URLError(host == "home.example.org" ? failure : .cannotConnectToHost)
+            })
+            let hub = HAHub(client: client)
+            await hub.reload()
+            let profile = try #require(hub.profiles.first)
+            await #expect(throws: HAError.unavailable) { try await hub.command(profile, "fixture") }
+            #expect(await hosts.seen == expected)
+        }
+        #expect(HAError.redirect.isAddressFailure && HAError.unexpectedPage.isAddressFailure)
+        #expect(!HAError.commandUncertain.isAddressFailure && !HAError.invalidResponse.isAddressFailure)
+    }
+
     @Test func logoutClearsSavedRoutesEvenIfOneRevocationCannotBeConfirmed() async throws {
         let fixture = try Fixture()
         let router = OAuthFixtureTransport(revokeRemoteStatus: 503)
@@ -144,23 +165,6 @@ struct HomeAssistantConnectionTests {
         #expect(try await client.profiles().first?.endpoints.first(where: { $0.id == fixture.local.id })?.needsSignIn == true)
     }
 
-    @Test func compactSnapshotAppliesOnlySelectedEntitiesAndFreshReconnect() throws {
-        let initial = try json(#"{"a":{"sensor.fixture":{"s":"12","a":{"friendly_name":"Fixture","old":true}},"sensor.unselected":{"s":"off"}}}"#)
-        let change = try json(#"{"c":{"sensor.fixture":{"+":{"s":"16","a":{"unit":"min"}},"-":{"a":["old"]}}}}"#)
-        let removed = try json(#"{"r":["sensor.fixture"]}"#)
-        var states: [String: HAEntity] = [:]
-        HAReadAPI.apply(initial, allowed: ["sensor.fixture"], to: &states)
-        HAReadAPI.apply(change, allowed: ["sensor.fixture"], to: &states)
-        #expect(states["sensor.fixture"]?.state == "16")
-        #expect(states["sensor.fixture"]?.title == "Fixture")
-        #expect(states["sensor.fixture"]?.attributes["old"] == nil)
-        #expect(states["sensor.unselected"] == nil)
-        HAReadAPI.apply(removed, allowed: ["sensor.fixture"], to: &states)
-        #expect(states.isEmpty)
-        HAReadAPI.apply(initial, allowed: ["sensor.fixture"], to: &states)
-        #expect(states["sensor.fixture"]?.state == "12")
-    }
-
     private static func metadata(host: String, s256: Bool) -> HAHTTPResponse {
         metadata(authorization: "https://\(host)/auth/authorize", token: "https://\(host)/auth/token", s256: s256)
     }
@@ -171,7 +175,6 @@ struct HomeAssistantConnectionTests {
         """.utf8))
     }
 
-    private func json(_ text: String) throws -> HAJSON { try JSONDecoder().decode(HAJSON.self, from: Data(text.utf8)) }
 }
 
 private struct Fixture {
@@ -188,11 +191,20 @@ private struct Fixture {
     }
 
     func client(_ router: OAuthFixtureTransport) -> HAClient {
+        client(HATransport { try await router.send($0) })
+    }
+
+    func client(_ transport: HATransport) -> HAClient {
         let profile = HAProfile(id: UUID(), name: "Fixture Home", version: "2026.10.0", timeZone: "Europe/Ljubljana",
                                 endpoints: [local, remote], preferredRole: .local)
         let saved = HAStoredProfile(profile: profile, userID: "fixture-user", refreshTokens: [local.id: "fixture-home", remote.id: "fixture-remote"])
-        return HAClient(transport: HATransport { try await router.send($0) }, store: HASecureStore(load: { [saved] }, save: { _ in }))
+        return HAClient(transport: transport, store: HASecureStore(load: { [saved] }, save: { _ in }))
     }
+}
+
+private actor HostLog {
+    private(set) var seen: [String] = []
+    func add(_ host: String) { seen.append(host) }
 }
 
 private actor OAuthFixtureTransport {

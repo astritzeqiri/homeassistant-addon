@@ -56,7 +56,7 @@ struct RemoteActivitiesSection: View {
             } else {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Not registered")
+                        Text(busy ? "Registering this iPhone…" : "Not registered")
                         Text("Register this iPhone so Home Assistant can show Live Activities and send notifications.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -79,7 +79,7 @@ struct RemoteActivitiesSection: View {
             }
             DisclosureGroup("Details", isExpanded: $showDetails) {
                 LabeledContent("Live Activities", value: remote.activitiesEnabled ? "Allowed" : "Off in Settings")
-                LabeledContent("Notifications", value: remote.notificationsAllowed ? "Allowed" : "Off in Settings")
+                LabeledContent("Notifications", value: remote.notificationsAllowed ? "Allowed" : remote.notificationsUndecided ? "Not asked yet" : "Off in Settings")
                 LabeledContent("Push-to-start token", value: remote.hasPushToStartToken ? "Available" : "Not issued yet")
                 LabeledContent("Notification token", value: remote.hasNotificationToken ? "Available" : "Not issued yet")
                 if let summary {
@@ -188,7 +188,8 @@ extension RemoteActivities {
     func problems(for profileID: UUID) -> [String] {
         var list: [String] = []
         if !activitiesEnabled { list.append("Live Activities are off in Settings.") }
-        if !notificationsAllowed { list.append("Notifications are off in Settings.") }
+        if notificationsUndecided { list.append("Notifications are not allowed yet.") }
+        else if !notificationsAllowed { list.append("Notifications are off in Settings.") }
         guard let summary = summaries[profileID] else { return list }
         if summary.providerEnvironment == nil {
             list.append("Home Assistant has no APNs provider configured yet.")

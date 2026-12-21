@@ -1,9 +1,11 @@
 """Phase 3 dispatch engine: binding, duplicates, late updates, token rotation, retries, expiry."""
 
+import asyncio
+import copy
 from datetime import timedelta
 from unittest import TestCase
 
-from harness import KEY, USER, contract, labels, make, registered, run, request
+from harness import KEY, USER, contract, core, engine_module, labels, make, registered, run, request
 
 UPDATE_TOKEN = "cd" * 32
 ROTATED = "ef" * 32
@@ -246,18 +248,135 @@ class DeliveryFailureTests(TestCase):
             self.assertEqual(engine.record(device, KEY)["phase"], "active")
         run(scenario())
 
-    def test_retries_stop_after_max_attempts(self):
+    def test_one_off_start_stops_after_max_attempts(self):
         engine, provider, clock = make()
 
         async def scenario():
             device = await registered(engine)
             provider.script(*[(500, "InternalServerError")] * 10)
-            await engine.start(request("start", device))
+            live, now = core.live_updates, clock()
+            call = {"device_id": device, "message": "Doorbell", "data": {"live_update": True, "tag": "door"}}
+            await live.send(engine, live.parse(call, now), now)
             for _ in range(10):
                 clock.advance(minutes=6)
                 await engine.process_due()
             self.assertEqual(len(provider.pushes), 5)
-            self.assertEqual(engine.record(device, KEY)["phase"], "failed")
+            self.assertEqual(engine.data["activities"].popitem()[1]["phase"], "failed")
+        run(scenario())
+
+    def test_start_survives_a_long_outage_and_carries_the_latest_state(self):
+        engine, provider, clock = make()
+
+        async def scenario():
+            device = await registered(engine)
+            provider.script(*[(503, "ServiceUnavailable")] * 10)
+            await engine.start(request("start", device))
+            await engine.update(request("update", device, ("paper",)))
+            for _ in range(60):
+                clock.advance(minutes=1)
+                await engine.process_due()
+            self.assertEqual(len(provider.pushes), 11, "retried with backoff, then accepted once")
+            self.assertEqual(labels(provider.pushes[-1]["content-state"]), ["paper"])
+            self.assertEqual(engine.record(device, KEY)["phase"], "active")
+        run(scenario())
+
+    def test_start_retries_end_with_the_deadline_or_the_run(self):
+        async def scenario(end):
+            engine, provider, clock = make()
+            device = await registered(engine)
+            provider.script(*[(503, "ServiceUnavailable")] * 200)
+            await engine.start(request("start", device))
+            if end:
+                await engine.end(request("end", device))
+            for _ in range(9 * 60):
+                clock.advance(minutes=1)
+                await engine.process_due()
+            record = engine.record(device, KEY)
+            self.assertNotIn(record["phase"], ("starting", "active", "ending"))
+            self.assertIsNone(record["outbox"])
+            if end:
+                self.assertEqual(len(provider.pushes), 1)
+        run(scenario(True))
+        run(scenario(False))
+
+    def test_update_survives_a_long_outage(self):
+        engine, provider, clock = make()
+
+        async def scenario():
+            device, result = await started(engine, provider)
+            await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="k", token=UPDATE_TOKEN,
+                                   state="active")
+            provider.script(*[(503, "ServiceUnavailable")] * 10)
+            await engine.update(request("update", device, ("paper",)))
+            for _ in range(60):
+                clock.advance(minutes=1)
+                await engine.process_due()
+            self.assertEqual(len(provider.pushes), 12)
+            self.assertEqual(labels(provider.pushes[-1]["content-state"]), ["paper"])
+            self.assertIsNone(engine.record(device, KEY)["pending"])
+        run(scenario())
+
+    def _interrupt(self, engine, call):
+        """Stop during the provider call and return the registry as it was on disk."""
+        saved = {}
+
+        async def stop(_envelope):
+            saved.update(copy.deepcopy(engine.data))
+            raise asyncio.CancelledError
+
+        async def scenario():
+            provider, engine.provider = engine.provider, stop
+            with self.assertRaises(asyncio.CancelledError):
+                await call()
+            engine.provider = provider
+        return scenario, saved
+
+    def test_interrupted_start_is_unconfirmed_and_does_not_block_other_work(self):
+        engine, provider, clock = make()
+
+        async def scenario():
+            device = await registered(engine)
+            stop, saved = self._interrupt(engine, lambda: engine.start(request("start", device)))
+            await stop()
+            for restarted in (True, False):
+                current = engine_module.Engine(saved, provider, "development", clock=clock) if restarted else engine
+                await current.process_due()
+                record = current.record(device, KEY)
+                self.assertEqual((record["phase"], record["status"]), ("active", "start_unconfirmed"))
+                self.assertEqual(provider.pushes, [], "it may have reached APNs, so it is not sent again")
+                # The phone did show it: the newest state still reaches it, and the end does too.
+                await current.update(request("update", device, ("paper",)))
+                await current.associate(USER, device, record["lifecycle_id"], activitykit_id="k", token=UPDATE_TOKEN,
+                                        state="active")
+                await current.end(request("end", device))
+                self.assertEqual([push["event"] for push in provider.pushes], ["update", "end"])
+                provider.transport.requests.clear()
+        run(scenario())
+
+    def test_end_after_an_interrupted_start_still_reaches_the_phone(self):
+        engine, provider, _ = make()
+
+        async def scenario():
+            device = await registered(engine)
+            stop, _saved = self._interrupt(engine, lambda: engine.start(request("start", device)))
+            await stop()
+            await engine.end(request("end", device))
+            self.assertEqual(engine.record(device, KEY)["phase"], "ending", "held for the phone's update token")
+        run(scenario())
+
+    def test_interrupted_update_is_sent_again_after_a_restart(self):
+        engine, provider, clock = make()
+
+        async def scenario():
+            device, result = await started(engine, provider)
+            await engine.associate(USER, device, result["lifecycle_id"], activitykit_id="k", token=UPDATE_TOKEN,
+                                   state="active")
+            stop, saved = self._interrupt(engine, lambda: engine.update(request("update", device, ("paper",))))
+            await stop()
+            restarted = engine_module.Engine(saved, provider, "development", clock=clock)
+            await restarted.process_due()
+            self.assertEqual(labels(provider.pushes[-1]["content-state"]), ["paper"])
+            self.assertIsNone(restarted.record(device, KEY)["pending"])
         run(scenario())
 
     def test_ambiguous_start_is_never_resent(self):

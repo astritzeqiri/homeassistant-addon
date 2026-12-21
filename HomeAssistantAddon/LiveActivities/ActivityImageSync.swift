@@ -12,14 +12,15 @@ enum ActivityImageSync {
         return path
     }
 
+    /// The images this home's activities use. The bundled ones are only a fallback, never requested.
+    static func sources(in status: HAJSON) -> Set<String> {
+        let images = (status["custom"]?.array ?? []).flatMap { $0["images"]?.array ?? [] }
+        return Set(images.compactMap(\.string).filter { ActivityImages.path($0) != nil })
+    }
+
     static func sync(_ status: HAJSON, profile: HAProfile, hub: HAHub) async {
         guard let installation = profile.liveActivityInstallationID, let root = ActivityImages.root() else { return }
-        var sources = Set(ActivityImages.builtins.keys)
-        for item in status["custom"]?.array ?? [] {
-            for value in item["images"]?.array ?? [] {
-                if let source = value.string, ActivityImages.path(source) != nil { sources.insert(source) }
-            }
-        }
+        var sources = Self.sources(in: status)
         // A newly rendered template can introduce an image after the last status refresh.
         for activity in Activity<HomeActivity>.activities where activity.attributes.installationID == installation {
             for block in activity.content.state.view.blocks {
@@ -36,7 +37,7 @@ enum ActivityImageSync {
             let file = ActivityImages.file(source, installation: installation, root: root)
             if let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                Date.now.timeIntervalSince(date) < 86400 { continue }
-            for endpoint in profile.orderedEndpoints where !endpoint.needsSignIn {
+            for endpoint in hub.endpoints(for: profile) {
                 guard let path = requestPath(source, origin: endpoint.origin) else { continue }
                 do {
                     let response = try await hub.client.request(endpoint, path: path)

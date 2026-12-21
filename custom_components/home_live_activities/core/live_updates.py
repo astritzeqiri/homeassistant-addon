@@ -444,7 +444,7 @@ def open_record(engine: Any, device_id: str, tag: str) -> dict[str, Any] | None:
 
 async def send(engine: Any, update: LiveUpdate, now: datetime) -> dict[str, Any]:
     """Start, update or end the tag's activity on each selected phone and report what happened."""
-    async with engine.live_lock:
+    async with engine.live_lock(update.tag):
         return await _send(engine, update, now)
 
 

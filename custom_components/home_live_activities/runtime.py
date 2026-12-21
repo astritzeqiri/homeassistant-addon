@@ -94,7 +94,7 @@ class Runtime:
                                    minor_version=storage.STORAGE_MINOR_VERSION, atomic_writes=True)
         self.engine: Engine | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
-        self._save_lock = asyncio.Lock()
+        self._writer = storage.RegistryWriter(self.store.async_save)
 
     @property
     def provider_environment(self) -> str | None:
@@ -124,12 +124,11 @@ class Runtime:
             unsub()
         self._unsubs.clear()
         if self.engine:
-            await self._save()
+            await self._save(force=True)
 
-    async def _save(self) -> None:
+    async def _save(self, force: bool = False) -> None:
         assert self.engine is not None
-        async with self._save_lock:
-            await self.store.async_save(self.engine.data)
+        await self._writer.save(self.engine.data, force=force)
 
     async def _due(self, _now: datetime) -> None:
         if self.engine:

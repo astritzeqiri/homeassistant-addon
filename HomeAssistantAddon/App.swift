@@ -29,6 +29,11 @@ struct HomeAssistantAddonApp: App {
             }
             .tint(Theme.accent)
             .environment(remote)
+            .alert("Notifications from Home Assistant", isPresented: $remote.explainNotifications) {
+                Button("Continue") { Task { await remote.allowNotifications() } }
+            } message: {
+                Text("Your automations can send notifications to this iPhone, such as when a door is left open. iOS asks for your permission next.")
+            }
             .task { await remote.run() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await remote.reconcile() } }

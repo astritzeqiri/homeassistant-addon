@@ -149,10 +149,22 @@ struct RemoteActivityContractTests {
     }
 
     @Test func localCleanupNeedsAnAuthoritativeAnswer() {
-        #expect(LiveActivityWire.localAction([]) == .keep, "offline keeps the activity")
-        #expect(LiveActivityWire.localAction(["unknown", "active"]) == .keep, "another installation owns it")
-        #expect(LiveActivityWire.localAction(["ended"]) == .end)
-        #expect(LiveActivityWire.localAction(["unknown", "unknown"]) == .end, "no installation recognizes it")
+        #expect(LiveActivityWire.localAction([], asked: 1) == .keep, "offline keeps the activity")
+        #expect(LiveActivityWire.localAction(["unknown", "active"], asked: 2) == .keep, "another installation owns it")
+        #expect(LiveActivityWire.localAction(["ended"], asked: 2) == .end)
+        #expect(LiveActivityWire.localAction(["unknown", "unknown"], asked: 2) == .end, "no installation recognizes it")
+        #expect(LiveActivityWire.localAction(["unknown"], asked: 2) == .keep, "the offline home may own it")
+        #expect(LiveActivityWire.localAction([], asked: 0) == .keep, "its home is not registered here")
+    }
+
+    @Test func onlyTheHomeThatStartedAnActivityIsToldAboutIt() {
+        let homes = ["a", "b"].map {
+            HAProfile(id: UUID(), name: $0, version: "2026.12.2", timeZone: "Europe/Ljubljana", endpoints: [],
+                      preferredRole: .local, liveActivityDeviceID: "device-\($0)", liveActivityInstallationID: $0)
+        }
+        #expect(LiveActivityWire.owners(of: "b", in: homes).map(\.name) == ["b"])
+        #expect(LiveActivityWire.owners(of: "c", in: homes).isEmpty)
+        #expect(LiveActivityWire.owners(of: nil, in: homes).count == 2, "older integrations do not name the home")
     }
 
     @Test func registrationSummaryReadsHomeAssistantStatus() throws {

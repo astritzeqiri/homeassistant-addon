@@ -15,8 +15,11 @@ struct HAHTTPResponse: Sendable {
 struct HATransport: Sendable {
     private let session: URLSession
     private let performRequest: @Sendable (URLRequest) async throws -> HAHTTPResponse
+    private let openSocket: (@Sendable (HAOrigin, String) async throws -> HASocket)?
 
-    init(perform: (@Sendable (URLRequest) async throws -> HAHTTPResponse)? = nil) {
+    init(perform: (@Sendable (URLRequest) async throws -> HAHTTPResponse)? = nil,
+         socket: (@Sendable (HAOrigin, String) async throws -> HASocket)? = nil) {
+        openSocket = socket
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
@@ -83,10 +86,11 @@ struct HATransport: Sendable {
     }
 
     func socket(origin: HAOrigin, token: String) async throws -> HASocket {
+        if let openSocket { return try await openSocket(origin, token) }
         let destination = try origin.socketURL()
         let task = session.webSocketTask(with: destination)
         task.maximumMessageSize = 12_000_000
-        let socket = HASocket(task: task)
+        let socket = HASocket(channel: HAWebSocketChannel(task: task))
         task.resume()
         do {
             guard try await socket.receive()["type"]?.string == "auth_required" else { throw HAError.invalidResponse }
@@ -130,14 +134,37 @@ struct HATransport: Sendable {
     }
 }
 
-struct HASocket: Sendable {
+/// The frames under a ``HASocket``, so tests can stand in for the network.
+protocol HASocketChannel: Sendable {
+    func send(_ text: String) async throws
+    func receive() async throws -> Data
+    func close()
+}
+
+private struct HAWebSocketChannel: HASocketChannel {
     let task: URLSessionWebSocketTask
 
+    func send(_ text: String) async throws { try await task.send(.string(text)) }
+
+    func receive() async throws -> Data {
+        switch try await task.receive() {
+        case .data(let bytes): return bytes
+        case .string(let text): return Data(text.utf8)
+        @unknown default: throw HAError.invalidResponse
+        }
+    }
+
     func close() { task.cancel(with: .goingAway, reason: nil) }
+}
+
+struct HASocket: Sendable {
+    let channel: any HASocketChannel
+
+    func close() { channel.close() }
 
     func send(_ fields: [String: HAJSON]) async throws {
         let text = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
-        do { try await task.send(.string(text)) }
+        do { try await channel.send(text) }
         catch { try Task.checkCancellation(); throw HATransport.connectionError(error) }
     }
 
@@ -149,15 +176,10 @@ struct HASocket: Sendable {
         defer { watchdog.cancel() }
 
         return try await withTaskCancellationHandler {
-            let message: URLSessionWebSocketTask.Message
-            do { message = try await task.receive() }
-            catch { try Task.checkCancellation(); throw HATransport.connectionError(error) }
             let data: Data
-            switch message {
-            case .data(let bytes): data = bytes
-            case .string(let text): data = Data(text.utf8)
-            @unknown default: throw HAError.invalidResponse
-            }
+            do { data = try await channel.receive() }
+            catch let error as HAError { throw error }
+            catch { try Task.checkCancellation(); throw HATransport.connectionError(error) }
             guard let json = try? JSONDecoder().decode(HAJSON.self, from: data) else { throw HAError.invalidResponse }
             return json
         } onCancel: { close() }

@@ -2,12 +2,45 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
 from secrets import token_hex
 from typing import Any
 
 STORAGE_VERSION = 1
 STORAGE_MINOR_VERSION = 5
 STORAGE_KEY = "home_live_activities.registry"
+
+
+def _plain(value: Any) -> Any:
+    """A button's template can set a value JSON has no type for, such as a set or a datetime."""
+    if isinstance(value, (set, frozenset)):
+        return sorted(value, key=str)
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+class RegistryWriter:
+    """Writes the registry only when it differs from the last write, to spare flash storage.
+
+    ``save`` returns once the registry as it was when called is written, so a dispatch can be
+    reserved on disk before it is sent. The store gets its own copy, because it serializes in
+    another thread while the event loop goes on changing the registry.
+    """
+
+    def __init__(self, write: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
+        self._write = write
+        self._lock = asyncio.Lock()
+        self._written: str | None = None
+
+    async def save(self, data: dict[str, Any], *, force: bool = False) -> None:
+        async with self._lock:
+            text = json.dumps(data, ensure_ascii=False, skipkeys=True, default=_plain)
+            if text == self._written and not force:
+                return
+            self._written = None  # A failed write is tried again by the next save.
+            await self._write(json.loads(text))
+            self._written = text
 
 
 def new_registry() -> dict[str, Any]:

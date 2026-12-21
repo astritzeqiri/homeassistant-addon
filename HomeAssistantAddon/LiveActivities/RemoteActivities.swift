@@ -25,11 +25,19 @@ enum LiveActivityWire {
     }
 
     /// Decide whether a remotely started activity still belongs to a live lifecycle.
-    /// Each registered installation answers active, ended, or unknown. Offline means no answer.
-    static func localAction(_ answers: [String]) -> LocalAction {
+    /// Each asked installation answers active, ended, or unknown. Offline means no answer, and
+    /// "unknown" settles it only when every installation that was asked has answered.
+    static func localAction(_ answers: [String], asked: Int) -> LocalAction {
         if answers.contains("active") { return .keep }
         if answers.contains("ended") { return .end }
-        return !answers.isEmpty && answers.allSatisfy { $0 == "unknown" } ? .end : .keep
+        return asked > 0 && answers.count == asked && answers.allSatisfy { $0 == "unknown" } ? .end : .keep
+    }
+
+    /// The registrations to tell about an activity: the home that started it, never another one.
+    /// An activity from an older integration does not name its home, so all of them are asked.
+    static func owners(of installation: String?, in profiles: [HAProfile]) -> [HAProfile] {
+        guard let installation else { return profiles }
+        return profiles.filter { $0.liveActivityInstallationID == installation }
     }
 
     static func deliveryTitle(_ status: String) -> String {
@@ -147,6 +155,9 @@ final class RemoteActivities {
     private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     private(set) var hasPushToStartToken = false
     private(set) var notificationsAllowed = false
+    /// iOS has not asked about notifications yet. It is asked once a server can send some.
+    private(set) var notificationsUndecided = false
+    var explainNotifications = false
     private(set) var hasNotificationToken = false
     private(set) var pendingDestination: HANavigation?
     private(set) var summaries: [UUID: RemoteDeviceSummary] = [:]
@@ -158,6 +169,10 @@ final class RemoteActivities {
     @ObservationIgnored private var updateTokens: [String: String] = [:]
     @ObservationIgnored private var followed: Set<String> = []
     @ObservationIgnored private var pressing: Set<UUID> = []
+    @ObservationIgnored private var syncing: (task: Task<Void, Never>, since: ContinuousClock.Instant)?
+    @ObservationIgnored private var enrolling: [UUID: Task<Void, Error>] = [:]
+    /// What each registration was last told about notifications, to skip repeating it.
+    @ObservationIgnored private var toldNotifications: [String: [String: HAJSON]] = [:]
 
     init(hub: HAHub) { self.hub = hub }
 
@@ -177,7 +192,24 @@ final class RemoteActivities {
     }
 
     /// Relaunch and foreground reconciliation with `Activity.activities` and every bound installation.
+    /// Launch and foreground ask at nearly the same time, so a request joins a sync that just
+    /// began. One that began earlier may have missed something, so it is followed by another.
     func reconcile() async {
+        while let current = syncing {
+            let recent = ContinuousClock.now - current.since < .seconds(5)
+            await current.task.value
+            if recent { return }
+        }
+        let task = Task {
+            await sync()
+            syncing = nil
+        }
+        syncing = (task, .now)
+        await task.value
+    }
+
+    private func sync() async {
+        await clearInterruptedPresses()
         await hub.reload()
         activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         if let token = Activity<HomeActivity>.pushToStartToken {
@@ -185,16 +217,52 @@ final class RemoteActivities {
             hasPushToStartToken = true
         }
         await prepareNotifications()
-        for profile in registered { try? await register(profile) }
+        var reachable: Set<UUID> = []
+        for profile in registered where (try? await enroll(profile)) != nil { reachable.insert(profile.id) }
         for activity in Activity<HomeActivity>.activities where !activity.attributes.isDemo {
             let lifecycle = activity.attributes.lifecycleID.uuidString
             if let token = activity.pushToken { updateTokens[lifecycle] = LiveActivityWire.hex(token) }
             follow(activity.id)
-            await report(activityID: activity.id, lifecycle: lifecycle, state: LiveActivityWire.state(activity.activityState))
+            await report(activityID: activity.id, lifecycle: lifecycle, installation: activity.attributes.installationID,
+                         state: LiveActivityWire.state(activity.activityState), reachable: reachable)
+        }
+        for id in reachable { try? await refreshNotingFailure(id) }
+    }
+
+    /// iOS can stop the app while a press is in flight. The busy mark then has no request behind
+    /// it and would keep the buttons disabled until the next push.
+    private func clearInterruptedPresses() async {
+        for activity in Activity<HomeActivity>.activities where !activity.attributes.isDemo {
+            guard activity.content.state.pressed != nil, !pressing.contains(activity.attributes.lifecycleID) else { continue }
+            await Self.render(activity.id, pressed: nil, feedback: Self.unconfirmedPress)
         }
     }
 
     func register(_ profile: HAProfile) async throws {
+        try await enroll(profile)
+        await prepareNotifications()
+        try await refreshNotingFailure(profile.id)
+    }
+
+    /// Two overlapping registrations of a new phone would leave two in Home Assistant.
+    private func enroll(_ profile: HAProfile) async throws {
+        if let running = enrolling[profile.id] { return try await running.value }
+        let current = hub.profiles.first { $0.id == profile.id } ?? profile
+        let task = Task { try await sendRegistration(current) }
+        enrolling[profile.id] = task
+        defer { enrolling[profile.id] = nil }
+        try await task.value
+    }
+
+    private func refreshNotingFailure(_ id: UUID) async throws {
+        do { try await refresh(id) }
+        catch {
+            failures[id] = HAHub.message(error)
+            throw error
+        }
+    }
+
+    private func sendRegistration(_ profile: HAProfile) async throws {
         busy.insert(profile.id)
         defer { busy.remove(profile.id) }
         do {
@@ -208,7 +276,7 @@ final class RemoteActivities {
                 // What this build can draw, so Home Assistant never starts an activity it cannot show.
                 "activity_types": .array([.string("custom")]),
                 "custom_layout": .number(Double(ActivityView.layoutVersion))
-            ])
+            ], reuse: profile.liveActivityDeviceID != nil)
             guard let deviceID = result["device_id"]?.string,
                   let installationID = result["installation_id"]?.string else { throw HAError.invalidResponse }
             if deviceID != profile.liveActivityDeviceID || installationID != profile.liveActivityInstallationID {
@@ -218,8 +286,11 @@ final class RemoteActivities {
                 _ = try await hub.command(profile, "home_live_activities/device/push_to_start_token",
                                           ["device_id": .string(deviceID), "token": .string(token)])
             }
-            try await uploadNotifications(profile, deviceID: deviceID)
-            try await refresh(profile.id)
+            // After a launch iOS hands the token over a moment later. Until then Home Assistant
+            // keeps the one it has instead of being told there is none.
+            if !notificationsAllowed || notificationToken != nil || deviceID != profile.liveActivityDeviceID {
+                try await uploadNotifications(profile, deviceID: deviceID)
+            }
         } catch {
             failures[profile.id] = HAHub.message(error)
             throw error
@@ -313,38 +384,44 @@ final class RemoteActivities {
         pendingDestination = destination(installation: installation, link: link)
     }
 
+    /// Ask iOS, after the app has explained why.
+    func allowNotifications() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        await prepareNotifications()
+        if !notificationsAllowed { await uploadNotifications() }
+    }
+
     private func prepareNotifications() async {
-        let center = UNUserNotificationCenter.current()
-        var status = await center.notificationSettings().authorizationStatus
-        if status == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-            status = await center.notificationSettings().authorizationStatus
-        }
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        notificationsUndecided = status == .notDetermined
         notificationsAllowed = status == .authorized || status == .provisional || status == .ephemeral
         if notificationsAllowed {
             UIApplication.shared.registerForRemoteNotifications()
         } else {
             notificationToken = nil
             hasNotificationToken = false
-            await uploadNotifications()
+            if notificationsUndecided, !registered.isEmpty { explainNotifications = true }
         }
     }
 
     private func uploadNotifications() async {
         for profile in registered {
-            guard let device = profile.liveActivityDeviceID else { continue }
+            guard let device = profile.liveActivityDeviceID,
+                  toldNotifications[device] != notificationFields(device) else { continue }
             try? await uploadNotifications(profile, deviceID: device)
             try? await refresh(profile.id)
         }
     }
 
+    private func notificationFields(_ deviceID: String) -> [String: HAJSON] {
+        ["device_id": .string(deviceID), "allowed": .bool(notificationsAllowed),
+         "token": notificationToken.map(HAJSON.string) ?? .null]
+    }
+
     private func uploadNotifications(_ profile: HAProfile, deviceID: String) async throws {
-        var fields: [String: HAJSON] = [
-            "device_id": .string(deviceID),
-            "allowed": .bool(notificationsAllowed),
-        ]
-        fields["token"] = notificationToken.map(HAJSON.string) ?? .null
+        let fields = notificationFields(deviceID)
         _ = try await hub.command(profile, "home_live_activities/device/notifications", fields)
+        toldNotifications[deviceID] = fields
     }
 
     /// A tap on a button Home Assistant put in one of its activities. The action itself is
@@ -359,8 +436,16 @@ final class RemoteActivities {
         let viewBeforePress = activity.content.state.view
         defer { pressing.remove(lifecycleID) }
         await Self.render(activityID, pressed: buttonID, feedback: nil)
+        // iOS gives an intent about 30 seconds. Release the button before that, while the request
+        // continues; its result still replaces this message if it arrives.
+        let watchdog = Task {
+            do { try await Task.sleep(for: Self.pressLimit) } catch { return }
+            await Self.render(activityID, pressed: nil, feedback: Self.unconfirmedPress)
+        }
         await hub.reload()
         guard let profile = profile(forInstallation: installation), let device = profile.liveActivityDeviceID else {
+            watchdog.cancel()
+            await watchdog.value
             await Self.render(activityID, pressed: nil, feedback: "Open the app and sign in to Home Assistant.")
             return
         }
@@ -377,18 +462,23 @@ final class RemoteActivities {
             feedback = Self.pressFeedback(result)
             confirmedView = Self.confirmedView(result, template: activity.attributes.template)
         } catch HAError.commandUncertain {
-            feedback = "Home Assistant did not confirm the press."
-        } catch HAError.unavailable {
+            feedback = Self.unconfirmedPress
+        } catch let error as HAError where error == .unavailable || error.isAddressFailure {
             feedback = "Home Assistant is unreachable."
         } catch HAError.forbidden, HAError.notFound {
             feedback = "This activity is no longer running."
         } catch {
             feedback = "Open the app and sign in to Home Assistant."
         }
+        watchdog.cancel()
+        await watchdog.value
         // Apply the server-confirmed result even if the follow-up push is delayed.
         await Self.render(activityID, pressed: nil, feedback: feedback,
                           confirmedView: confirmedView, expectedView: viewBeforePress)
     }
+
+    private static let unconfirmedPress = "Home Assistant did not confirm the press."
+    private static let pressLimit = Duration.seconds(22)
 
     /// Send one press, and once more with the same request ID if the answer was lost.
     /// Home Assistant runs a request ID once, so the retry never runs the action twice.
@@ -429,7 +519,7 @@ final class RemoteActivities {
     @concurrent private static func render(_ id: String, pressed: String?, feedback: String?,
                                           confirmedView: ActivityView? = nil, expectedView: ActivityView? = nil) async {
         guard let activity = Activity<HomeActivity>.activities.first(where: { $0.id == id && !$0.attributes.isDemo }),
-              activity.activityState == .active else { return }
+              activity.activityState == .active || activity.activityState == .stale else { return }
         let state = confirmedState(activity.content.state, expectedView: expectedView,
                                    confirmedView: confirmedView, pressed: pressed, feedback: feedback)
         guard state != activity.content.state else { return }
@@ -475,18 +565,20 @@ final class RemoteActivities {
     private func followTokens(_ id: String) async {
         guard let activity = Self.remote(id) else { return }
         let lifecycle = activity.attributes.lifecycleID.uuidString
+        let installation = activity.attributes.installationID
         for await data in activity.pushTokenUpdates {
             updateTokens[lifecycle] = LiveActivityWire.hex(data)
-            await report(activityID: id, lifecycle: lifecycle, state: "active")
+            await report(activityID: id, lifecycle: lifecycle, installation: installation, state: "active")
         }
     }
 
     private func followState(_ id: String) async {
         guard let activity = Self.remote(id) else { return }
         let lifecycle = activity.attributes.lifecycleID.uuidString
+        let installation = activity.attributes.installationID
         for await state in activity.activityStateUpdates {
             let value = LiveActivityWire.state(state)
-            await report(activityID: id, lifecycle: lifecycle, state: value)
+            await report(activityID: id, lifecycle: lifecycle, installation: installation, state: value)
             if value == "ended" || value == "dismissed" {
                 updateTokens[lifecycle] = nil
                 followed.remove(id)
@@ -495,9 +587,11 @@ final class RemoteActivities {
         }
     }
 
-    private func report(activityID: String, lifecycle: String, state: String) async {
+    private func report(activityID: String, lifecycle: String, installation: String?, state: String,
+                        reachable: Set<UUID>? = nil) async {
         var answers: [String] = []
-        for profile in registered {
+        let owners = LiveActivityWire.owners(of: installation, in: registered)
+        for profile in owners where reachable?.contains(profile.id) ?? true {
             guard let device = profile.liveActivityDeviceID else { continue }
             let result = try? await hub.command(profile, "home_live_activities/activity/associate", [
                 "device_id": .string(device), "lifecycle_id": .string(lifecycle), "activitykit_id": .string(activityID),
@@ -505,10 +599,11 @@ final class RemoteActivities {
             ])
             if let status = result?["status"]?.string { answers.append(status) }
         }
-        if state == "active" || state == "stale", LiveActivityWire.localAction(answers) == .end {
+        if state == "active" || state == "stale", LiveActivityWire.localAction(answers, asked: owners.count) == .end {
             await Self.endLocally(activityID)
         }
-        for profile in registered { try? await refresh(profile.id) }
+        // A sync refreshes each home once, after all its activities.
+        if reachable == nil { for profile in owners { try? await refresh(profile.id) } }
     }
 
     private static func remote(_ id: String) -> Activity<HomeActivity>? {

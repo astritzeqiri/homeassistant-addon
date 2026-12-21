@@ -6,6 +6,15 @@ enum HAError: LocalizedError, Equatable {
     case differentInstallation, proofUnavailable, alreadyConnected, offlineLogout, integrationUnavailable
     case commandUncertain
 
+    /// This address did not lead to a trusted Home Assistant, for example because another network
+    /// uses the same local address. Nothing was sent to it, so another saved address may be tried.
+    var isAddressFailure: Bool {
+        switch self {
+        case .certificate, .redirect, .unexpectedPage: true
+        default: false
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .invalidAddress: "Enter an HTTPS Home Assistant address, including its port if needed. Use the server address without a path."
@@ -142,28 +151,6 @@ enum HAJSON: Codable, Equatable, Sendable {
     var array: [Self]? { if case let .array(value) = self { value } else { nil } }
     var object: [String: Self]? { if case let .object(value) = self { value } else { nil } }
     var bool: Bool? { if case let .bool(value) = self { value } else { nil } }
-}
-
-struct HAEntity: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    var state: String
-    var attributes: [String: HAJSON]
-
-    var domain: String { String(id.prefix(while: { $0 != "." })) }
-    var title: String { attributes["friendly_name"]?.string ?? id }
-
-    enum CodingKeys: String, CodingKey {
-        case id = "entity_id"
-        case state, attributes
-    }
-}
-
-struct HADevice: Decodable, Identifiable, Sendable {
-    let id: String
-    let name: String?
-    let name_by_user: String?
-    let area_id: String?
-    var title: String { name_by_user ?? name ?? "Device" }
 }
 
 struct HAServerConfig: Decodable, Sendable {

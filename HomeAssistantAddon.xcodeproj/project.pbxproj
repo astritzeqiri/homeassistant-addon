@@ -14,7 +14,6 @@
 		184BF38F83D7153940381E56 /* RemoteActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5086EEB58339955BD03156B9 /* RemoteActivities.swift */; };
 		19F60E75B1A4A35DEBABFE48 /* HomeActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EED3DDE8D0677E4FE5E313AE /* HomeActivity.swift */; };
 		1EEF4C82278B987EAEA8EB7E /* HAServersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E770C5FDE887999698F909 /* HAServersView.swift */; };
-		2089E5DEB630699D75F4EDBA /* HAReadAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA377B1008E2D91472C7919 /* HAReadAPI.swift */; };
 		28E3D668EDBD4A68B99A7CE9 /* HADiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29630E29C95D137C6FC7937D /* HADiscovery.swift */; };
 		2ADA910FAAF983AB7899155D /* HATransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F26FB0E14222B6B260BDCCEC /* HATransport.swift */; };
 		31AA1E6E0B95242C8D783170 /* ActivityImageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 781089A3B18ACBCAD122F18B /* ActivityImageTests.swift */; };
@@ -43,6 +42,7 @@
 		D835E17ECFB3ADA35BE9FAC6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CDCF70533603146537332026 /* Assets.xcassets */; };
 		F22D0D5C02A77FF148745964 /* HANavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7648FDB64CDD38BAC02AE07 /* HANavigation.swift */; };
 		F26B5BEE916D00BAEDC57219 /* HomeAssistantAddonWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 94B339A0381AFE0AF0B25B85 /* HomeAssistantAddonWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		FE730A5A61EAE144F1124C0F /* ConnectionReuseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30F2C7B5958EA1D150BE1F4 /* ConnectionReuseTests.swift */; };
 		FF71427D3C07D5A20B8E6BB8 /* HAOAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F99E65D530AB19856760F81 /* HAOAuth.swift */; };
 		FFF7F68C18115476B3852571 /* ActivityImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF7B0FB356551C5C6E3E93CC /* ActivityImages.swift */; };
 /* End PBXBuildFile section */
@@ -86,7 +86,6 @@
 		29630E29C95D137C6FC7937D /* HADiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HADiscovery.swift; sourceTree = "<group>"; };
 		2B7CC0F1BD1AAD0139106AB2 /* ActivityImageSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityImageSync.swift; sourceTree = "<group>"; };
 		3C7981A1B51E8EC268DFB6C0 /* HomeAssistantAddonTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HomeAssistantAddonTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		4EA377B1008E2D91472C7919 /* HAReadAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HAReadAPI.swift; sourceTree = "<group>"; };
 		4F94D434DCB36FA33F870259 /* HAClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HAClient.swift; sourceTree = "<group>"; };
 		5086EEB58339955BD03156B9 /* RemoteActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActivities.swift; sourceTree = "<group>"; };
 		58B8F6D16E9467C1CE38CF07 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -114,6 +113,7 @@
 		E9957A3CE48EDF249CAFB504 /* HASecureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HASecureStore.swift; sourceTree = "<group>"; };
 		EED3DDE8D0677E4FE5E313AE /* HomeActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeActivity.swift; sourceTree = "<group>"; };
 		F26FB0E14222B6B260BDCCEC /* HATransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HATransport.swift; sourceTree = "<group>"; };
+		F30F2C7B5958EA1D150BE1F4 /* ConnectionReuseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionReuseTests.swift; sourceTree = "<group>"; };
 		F771F03D6C113D638B9C2F0D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F9037D0D79FD590E080A5F7E /* HomeAssistantAddon.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HomeAssistantAddon.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -181,6 +181,7 @@
 			isa = PBXGroup;
 			children = (
 				781089A3B18ACBCAD122F18B /* ActivityImageTests.swift */,
+				F30F2C7B5958EA1D150BE1F4 /* ConnectionReuseTests.swift */,
 				A443900B8C1B6AFF094EA150 /* HANavigationTests.swift */,
 				BE58D00D748D65C1EF1BDC0A /* HomeAssistantConnectionTests.swift */,
 				7929BFF5792769491BCB4706 /* RemoteActivityContractTests.swift */,
@@ -218,7 +219,6 @@
 				C782B125887C504FB9E55605 /* HAModels.swift */,
 				C7648FDB64CDD38BAC02AE07 /* HANavigation.swift */,
 				5F99E65D530AB19856760F81 /* HAOAuth.swift */,
-				4EA377B1008E2D91472C7919 /* HAReadAPI.swift */,
 				E9957A3CE48EDF249CAFB504 /* HASecureStore.swift */,
 				C7E770C5FDE887999698F909 /* HAServersView.swift */,
 				F26FB0E14222B6B260BDCCEC /* HATransport.swift */,
@@ -356,6 +356,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				31AA1E6E0B95242C8D783170 /* ActivityImageTests.swift in Sources */,
+				FE730A5A61EAE144F1124C0F /* ConnectionReuseTests.swift in Sources */,
 				BE47C7CCC0E68C84F8045C5C /* HANavigationTests.swift in Sources */,
 				01CE8DFF4A8033B3E22B0758 /* HomeAssistantConnectionTests.swift in Sources */,
 				81BB2AC53724BFCA45199D8E /* RemoteActivityContractTests.swift in Sources */,
@@ -393,7 +394,6 @@
 				C5978D6CF0E9BF0B8C040CE5 /* HAModels.swift in Sources */,
 				F22D0D5C02A77FF148745964 /* HANavigation.swift in Sources */,
 				FF71427D3C07D5A20B8E6BB8 /* HAOAuth.swift in Sources */,
-				2089E5DEB630699D75F4EDBA /* HAReadAPI.swift in Sources */,
 				977A570403B42953DEB5E49A /* HASecureStore.swift in Sources */,
 				1EEF4C82278B987EAEA8EB7E /* HAServersView.swift in Sources */,
 				2ADA910FAAF983AB7899155D /* HATransport.swift in Sources */,
@@ -456,7 +456,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -643,7 +643,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 17;
+				CURRENT_PROJECT_VERSION = 18;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = F6S2ZKW8YX;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

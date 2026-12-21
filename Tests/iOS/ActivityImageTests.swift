@@ -82,6 +82,13 @@ struct ActivityImageTests {
         #expect(ActivityImages.image("javascript:bad", installation: nil) == nil)
     }
 
+    @Test @MainActor func onlyImagesAnActivityUsesAreRequested() {
+        #expect(ActivityImageSync.sources(in: .object(["custom": .array([])])).isEmpty)
+        let status = HAJSON.object(["custom": .array([.object(["images": .array([
+            .string("/local/a.png"), .string("/local/a.png"), .string("javascript:bad")])])])])
+        #expect(ActivityImageSync.sources(in: status) == ["/local/a.png"])
+    }
+
     @Test func absoluteImageURLsOnlyUseTheVerifiedOrigin() throws {
         let origin = try HAOrigin("https://ha.example")
         #expect(ActivityImageSync.requestPath("https://ha.example/local/waste/bio.png", origin: origin) == "/local/waste/bio.png")
