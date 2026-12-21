@@ -1,5 +1,12 @@
 # Home Assistant Live Activities build tracker
 
+## Integration 0.8.14 and TestFlight 1.0 (17) release — 2026-12-21
+
+- User explicitly approved release, live integration installation and TestFlight upload. Bumped the integration manifest to 0.8.14 and CURRENT_PROJECT_VERSION to 17, regenerated the Xcode project and committed `f18dfce`. Pushed main and the matching annotated tag `v0.8.14`; published [GitHub release v0.8.14](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.14) with the confirmed-button result behavior, compatibility and verification notes.
+- Marketplace refreshed and offered v0.8.14, then downloaded that exact version. Home Assistant's configuration check succeeded and the authorized restart completed. After reconnection, the integration entry is loaded and its running manifest reports 0.8.14; Marketplace reports installed/available v0.8.14, status installed. Dashboard read succeeds with all eight activities, including the waste activity's shared preparation-date action.
+- Signed Release archive `build/HomeAssistantAddon-17.xcarchive` succeeded and its Info.plist reports version 1.0 / build 17. Export/upload used a scratch copy of Config/ExportOptions.plist with destination upload. xcodebuild reported **Upload succeeded** and **EXPORT SUCCEEDED**; Apple reports the uploaded package is processing. Processing completion, TestFlight availability and phone installation remain unchecked.
+- Prior change validation: 40 Swift simulator tests, 134 HA unit tests and the network-disabled Core fixture smoke passed. No manual real test push or bin acknowledgement was performed in this release work. Signed-phone confirmation display remains an acceptance check.
+
 ## Confirmed button result on the phone — 2026-12-21 (integration 0.8.14 / build 17)
 
 - User reported that Bins are out changed the household dashboard but the phone reloaded with its previous appearance. Read-only inspection confirmed that the saved activity already renders Prepared/green, Bins are out, Ready and no acknowledgement button for the prepared collection date. Recent helper history showed confirmation/undo transitions; the active run also reported a held update under its 60-second ordinary update interval. Provider acceptance alone does not establish what the phone displayed.
@@ -36,15 +43,15 @@
 
 This summary is authoritative for the next acceptance pass. Older entries below record the state at their date; old “nothing sent” or “awaits release” statements are not the current release status.
 
-- **Integration:** [0.8.13](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.13) published, installed through Marketplace and verified running after restart (entry loaded, runtime manifest 0.8.13). The live dashboard read API returns the new delivery evidence; actual frontend/device visual checks remain open.
-- **iPhone app:** TestFlight 1.0 (16) uploaded successfully; processing completion and installation on the phone are unverified. Older builds were uploaded and some were confirmed Testing; that does not confirm build 16 is installed.
+- **Integration:** [0.8.14](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.14) published, installed through Marketplace and verified running after restart (entry loaded, runtime manifest 0.8.14). The dashboard read API succeeds and the shared waste preparation configuration is intact. Actual signed-phone confirmation display remains open.
+- **iPhone app:** TestFlight 1.0 (17) uploaded successfully; Apple reports processing. Processing completion, availability and installation on the phone are unverified. The confirmed button result fix needs build 17 and integration 0.8.14 together.
 - **Provider:** separately versioned at 0.4.0 in the recorded implementation. Fixture/container and fake-Supervisor setup checks passed. Real Supervisor installation from GitHub remains unverified.
 - **Actual delivery evidence:** December 20’s budget diagnosis records APNs HTTP 200 on unconfirmed starts, iPhone logs showing a remote-start budget refusal, then one subsequent start the user confirmed visible. This disproves the older blanket “no signed iPhone has received a remote activity” claim. It does not complete lifecycle, rendering or interaction acceptance.
 - **Next independent work:** the release/device checks below. Keep all physical-device checks pending until observed; use [the acceptance matrix](docs/iphone-acceptance.md) rather than treating an old build’s individual success as coverage of the latest build.
 
 - [x] Publish/install integration 0.8.13 with user approval; verify Marketplace version, loaded entry, running manifest and dashboard delivery-evidence API after restart.
 - [ ] Verify readiness, phone management, condition/action controls, designer and preview warnings visually in the real HA frontend. Installation/API readback does not close this visual check.
-- [ ] Confirm TestFlight build 16 availability and installation, then execute the focused signed-iPhone matrix: lifecycle, live/demo, card/images, large text/VoiceOver, navigation, permissions, restore, harmless buttons, expiry/recovery and ordinary notification.
+- [ ] Confirm TestFlight build 17 availability and installation, then execute the focused signed-iPhone matrix: lifecycle, live/demo, card/images, large text/VoiceOver, navigation, permissions, restore, harmless buttons (including immediate prepared-bin confirmation), expiry/recovery and ordinary notification.
 - [ ] Verify real Supervisor install/adoption/restart and fixture dispatch on a disposable HA OS instance.
 - [ ] Complete remaining compatibility/recovery coverage: oldest supported iOS, differing time zones, multiple phones/homes, token rotation/reinstall, extended lifetimes and authorization/connectivity failures.
 - [ ] Verify any household waste-definition correction and equipment-specific controls only under their separately approved live scope.
