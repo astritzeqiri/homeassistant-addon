@@ -1,6 +1,13 @@
 # Home Assistant Live Activities build tracker
 
-## Speed and first-launch improvements from the app review — 2026-12-21 (unreleased)
+## Integration 0.8.15 and TestFlight 1.0 (18) release — 2026-12-21
+
+- User explicitly approved releasing both sets of changes below. Bumped the integration manifest to 0.8.15 and CURRENT_PROJECT_VERSION to 18, regenerated the Xcode project and committed `c970dad`. Pushed main and the matching annotated tag `v0.8.15`; published [GitHub release v0.8.15](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.15), which GitHub reports as the latest release.
+- Before the commit, the release versions passed 150 HA unit tests, 33 dashboard unit tests and the four headless Chrome dashboard checks on macOS; 26 provider tests and the custom, dispatch and managed-provider smokes in the network-disabled HA Core 2026.11.0 container with fixture APNs only; and all 49 Swift tests on the iOS 27.2 Home Live Activities QA simulator.
+- Signed Release archive `build/HomeAssistantAddon-18.xcarchive` succeeded and its Info.plist reports version 1.0 / build 18. Export/upload used a scratch copy of Config/ExportOptions.plist with destination upload. xcodebuild reported **Upload succeeded** and **EXPORT SUCCEEDED**; Apple reports the uploaded package is processing.
+- [ ] Install 0.8.15 in the live Home Assistant with user approval, and confirm TestFlight availability and phone installation of build 18. The live installation was not changed and no real push was sent.
+
+## Speed and first-launch improvements from the app review — 2026-12-21 (integration 0.8.15 / build 18)
 
 - **Slow pushes.** The engine-wide lock is gone. Each activity on each phone has its own lock, held while its push is with the provider, so registrations, tokens, other activities and other phones continue. The minute check pushes up to eight due activities at once and skips one whose push is in flight. Removing a phone waits for its pushes and refuses new work meanwhile.
 - **Fewer writes.** The registry is written only when it differs from the last write; an idle simulated hour writes once instead of 60 times. The reservation is still on disk before the provider is called.
@@ -10,7 +17,7 @@
 - **Verified** together with the fixes below. macOS host: 150 HA unit tests and 33 dashboard unit tests passed. Network-disabled HA Core 2026.11.0 container: 26 provider tests and the custom, dispatch and managed-provider smokes passed with fixture APNs only. All 49 Swift tests passed on the iOS 27.2 Home Live Activities QA simulator. On an iPhone 17 Pro simulator (iOS 26.5), a fresh install showed no permission prompt, and a throwaway build with a fake server and a stubbed sign-in showed registration, the explanation and the iOS prompt.
 - [ ] Check on a signed iPhone after release: sign-in through to a first notification, and switching between home and remote access. No live installation was changed and no real push was sent.
 
-## Delivery and recovery fixes from the app review — 2026-12-21 (unreleased)
+## Delivery and recovery fixes from the app review — 2026-12-21 (integration 0.8.15 / build 18)
 
 - **Interrupted sends.** A start whose provider call was cut off (crash, restart or cancellation) had no retry time, which made every `process_due` pass raise until its deadline. It is now `start_unconfirmed` and never resent; an interrupted update or end is resent.
 - **Outages.** Starts, updates and ends that the provider or APNs definitely did not accept now retry with backoff (at most five minutes apart) until the deadline, with the latest state. Previously five attempts, about four minutes, lost the start for the whole run or left old content on the phone. One-off `live_update: true` starts keep the five-attempt limit, because no condition can cancel them.
@@ -18,7 +25,7 @@
 - **Address fallback.** A certificate error, redirect or unexpected web page on one address now lets the app try the other saved address, for commands and the connection monitor. Tokens stay bound to their own address.
 - **Stuck buttons.** A press releases its button after 22 seconds if Home Assistant has not answered; a later result still applies. A busy mark left by a stopped app is cleared on the next launch or foreground.
 - **Verified.** macOS host: 140 HA unit tests and 33 dashboard unit tests passed. Network-disabled HA Core 2026.11.0 container: 26 provider tests (no skips), the custom activity smoke and the dispatch smoke passed with fixture APNs only. All 42 Swift tests passed on the iOS 27.2 Home Live Activities QA simulator. The address test covers commands; the connection monitor and the button release have no automated test.
-- [ ] Release the integration and upload a new TestFlight build with user approval, then check on a signed iPhone: a press while Home Assistant is unreachable, a press interrupted by iOS stopping the app, and address fallback away from home. No live installation was changed and no real push was sent.
+- [ ] Check on a signed iPhone with build 18 and integration 0.8.15: a press while Home Assistant is unreachable, a press interrupted by iOS stopping the app, and address fallback away from home. No live installation was changed and no real push was sent.
 
 ## Integration 0.8.14 and TestFlight 1.0 (17) release — 2026-12-21
 
