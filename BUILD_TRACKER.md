@@ -1,5 +1,12 @@
 # Home Assistant Live Activities build tracker
 
+## Integration 0.9.0, provider 0.5.0 and TestFlight 1.0 (19) release — 2026-12-24
+
+- User approved releasing everything below. Committed `1a6d0fb`, pushed main and the annotated tag `v0.9.0`, and published [GitHub release v0.9.0](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.9.0), which GitHub lists as the latest. Supervisor reads provider 0.5.0 from `main`.
+- The first archive failed because the profiles lacked the new extension's App Group and the time-sensitive capability. Rerunning with `-allowProvisioningUpdates` let Xcode register them, and `build/HomeAssistantAddon-19.xcarchive` succeeded. A local export showed production push, the time-sensitive entitlement and the App Group in the right targets.
+- xcodebuild reported **Upload succeeded** for build 19; Apple reports the package is processing.
+- [ ] Update the integration and the provider in the live Home Assistant with user approval, and confirm TestFlight availability and phone installation of build 19.
+
 ## Reliability, alerts, entities, rich notifications and Apple Watch — 2026-12-24 (integration 0.9.0 / provider 0.5.0 / build 19)
 
 User asked for improvements 1 to 9 of the review, then approved releasing all of it. No real push was sent and the live Home Assistant was not changed.
