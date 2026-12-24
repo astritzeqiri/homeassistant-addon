@@ -97,9 +97,10 @@ async def _snapshot(hass: HomeAssistant, runtime: Runtime) -> dict[str, Any]:
         ],
         "provider_environment": runtime.engine.provider_environment,
         "provider_addon": runtime.entry.options.get(CONF_PROVIDER_ADDON),
-        "provider": await provider_manager.async_provider_status(hass, runtime.entry),
+        "provider": await runtime.async_check_provider(),
         "supervisor": provider_manager.supervisor_available(hass),
         "max_activities": custom.MAX_DEFINITIONS,
+        "limits": {"stale_minutes": contract.STALE_RANGE, "max_alerts": custom.MAX_ALERTS},
         "layout": {
             "version": view.LAYOUT_VERSION,
             "presentation": view.PRESENTATION,

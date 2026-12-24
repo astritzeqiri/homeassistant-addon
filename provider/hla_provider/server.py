@@ -21,7 +21,7 @@ from typing import Any
 
 from aiohttp import web
 
-from .apns import (EnvelopeError, FixtureSigner, FixtureTransport, HttpxTransport, ProviderTokenSigner, Result,
+from .apns import (FEATURES, EnvelopeError, FixtureSigner, FixtureTransport, HttpxTransport, ProviderTokenSigner, Result,
                    Sender, validate_envelope)
 
 LOG = logging.getLogger("hla_provider")
@@ -130,7 +130,8 @@ def application(dispatcher: Dispatcher, *, transport_name: str, key_store: Path 
     async def health(request: web.Request) -> web.Response:
         if not dispatcher.authorized(request.headers.get("Authorization")):
             return web.json_response({"outcome": "rejected", "reason": "unauthorized"}, status=401)
-        body = {"status": "ok", "environment": dispatcher.environment, "transport": transport_name}
+        body = {"status": "ok", "environment": dispatcher.environment, "transport": transport_name,
+                "features": list(FEATURES)}
         if key_store is not None:
             body["apns_key"] = "stored" if (key_store / KEY_FILE).is_file() else "missing"
         return web.json_response(body)

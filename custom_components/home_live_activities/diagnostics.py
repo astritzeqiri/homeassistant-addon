@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 REDACT = {"token", "user_id", "provider_token", "provider_url", "name", "display_name", "activitykit_id", "alert", "content",
-          "content_state", "attributes", "request_ids"}
+          "content_state", "attributes", "request_ids", "offered"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
@@ -28,6 +28,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     return {
         "options": async_redact_data(dict(entry.options), REDACT),
         "provider_health": (hass.data.get("home_live_activities_provider_health") or {}).get("state"),
+        "provider_features": sorted(runtime.engine.provider_features) if runtime and runtime.engine else [],
         "devices": devices,
         "activities": activities,
         "custom": {**runtime.custom.status(), "activities": [

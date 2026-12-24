@@ -189,6 +189,10 @@ def print_job(inputs: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": "3D print", "active": f"{{{{ states({s}) in {json.dumps(running)} }}}}", "accent": "purple",
         "blocks": blocks, "compact": compact, "actions": actions, "dismissal": "default",
+        # Prints run longer than the eight hours iOS allows, and a pause usually needs someone.
+        "restart_at_limit": True,
+        "alerts": [{"when": f"{{{{ is_state({s}, {_q(paused)}) }}}}", "title": _text(inputs, "title", "3D print"),
+                    "message": "The print is paused"}],
     }
 
 

@@ -93,16 +93,32 @@ def notification_request():
             "message": "Ready to unload", "group": "laundry", "tag": "washer-done", "url": "/lovelace/laundry"}
 
 
-def notification_envelope():
-    note = notifications.parse(notification_request())
+def rich_notification_request():
+    """One with a picture and buttons, which break through Focus."""
+    return {"device_id": "Kitchen iPhone", "title": "Front door", "message": "Someone is at the door", "tag": "door",
+            "interruption_level": "time_sensitive", "image": "/api/camera_proxy/camera.front_door",
+            "actions": [{"action": "UNLOCK_DOOR", "title": "Unlock", "icon": "sfsymbols:lock.open"},
+                        {"action": "IGNORE", "title": "Ignore", "destructive": True}]}
+
+
+def notification_envelope(request=None, image=None):
+    note = notifications.parse(request or notification_request())
     return notifications.envelope(note, dispatch_id=DISPATCH, environment="development", token=TOKEN,
-                                  sent_at=SENT_AT, installation_id=INSTALLATION)
+                                  sent_at=SENT_AT, installation_id=INSTALLATION,
+                                  features=frozenset({notifications.RICH}), image=image)
+
+
+def notification_envelopes():
+    rich = rich_notification_request()
+    # Home Assistant signs the picture's address; the signature here is a placeholder.
+    return {"alert": notification_envelope(), "rich": notification_envelope(rich, rich["image"] + "?authSig=fixture-signature")}
 
 
 def build():
     files = requests()
     files["requests/notification.json"] = notification_request()
-    for name, built in (("custom", envelopes()), ("notification", {"alert": notification_envelope()})):
+    files["requests/notification-rich.json"] = rich_notification_request()
+    for name, built in (("custom", envelopes()), ("notification", notification_envelopes())):
         for event, envelope in built.items():
             apns.validate_envelope(envelope, environment="development", now=SENT_AT.timestamp())
             files[f"provider/{name}-{event}.json"] = envelope

@@ -9,20 +9,22 @@ import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
+from homeassistant.const import Platform
+from homeassistant.core import Context, HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.reload import async_integration_yaml_config
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 
 from . import dashboard, notify_actions, provider_manager
-from .core import contract, notifications
+from .core import contract, live_updates, notifications
 from .core.contract import ContractError
 from .custom_runtime import DEFINITIONS_KEY
 from .proof import EndpointProofs
 from .runtime import DOMAIN, RUNTIME, Runtime
 
 YAML = f"{DOMAIN}_yaml"
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
 # configuration.yaml may define generic activities; everything else is set up in the UI.
 # core.custom validates each activity, so a mistake names the activity and field.
 CONFIG_SCHEMA = probatio.Schema(
@@ -39,7 +41,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register authenticated WebSocket commands and keep the YAML activities."""
     hass.data[YAML] = ((config.get(DOMAIN) or {}).get("activities") or [])
     for command in (create_endpoint_proof, consume_endpoint_proof, register_device, push_to_start_token,
-                    notification_token, associate_activity, device_status, remove_device, press_button, restore_activity):
+                    notification_token, associate_activity, device_status, remove_device, press_button, restore_activity,
+                    press_notification):
         websocket_api.async_register_command(hass, command)
     await dashboard.async_setup(hass)
     return True
@@ -53,10 +56,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await runtime.async_start()
     hass.data[RUNTIME] = runtime
     entry.async_on_unload(entry.add_update_listener(_options_updated))
-    if entry.options.get(provider_manager.CONF_PROVIDER_ADDON):
+
+    async def check_provider() -> None:
         # Start a stopped managed provider and raise a repair issue while it does not answer.
-        entry.async_create_background_task(hass, provider_manager.async_recover(hass, entry),
-                                           f"{DOMAIN} provider recovery")
+        if entry.options.get(provider_manager.CONF_PROVIDER_ADDON):
+            await provider_manager.async_recover(hass, entry)
+        await runtime.async_check_provider()
+
+    entry.async_create_background_task(hass, check_provider(), f"{DOMAIN} provider recovery")
 
     async def dispatch(call: ServiceCall) -> dict[str, Any]:
         try:
@@ -134,11 +141,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # notify.live_activities_<phone>, a drop-in for the Companion app's notify.mobile_app_<phone>.
     runtime.custom.device_listeners.append(lambda: notify_actions.async_refresh(hass, runtime))
     notify_actions.async_refresh(hass, runtime)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Stop timers and discard transient proofs. The registry stays on disk."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     for service in (*contract.EVENTS, *ADMIN_SERVICES):
         hass.services.async_remove(DOMAIN, service)
     dashboard.async_remove(hass)
@@ -400,3 +410,31 @@ async def press_button(hass: HomeAssistant, connection: websocket_api.ActiveConn
         _error(connection, msg, err)
         return
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/notification/press",
+        probatio.Required("device_id"): DEVICE,
+        probatio.Required("notification_id"): probatio.All(str, probatio.Length(min=36, max=36)),
+        probatio.Required("action"): probatio.All(str, probatio.Match(r"^[A-Za-z0-9._:-]{1,64}$")),
+        probatio.Required("request_id"): probatio.All(str, probatio.Match(r"^[A-Za-z0-9._:-]{8,80}$")),
+    }
+)
+@websocket_api.async_response
+async def press_notification(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Fire ``home_live_activities_action`` for a button of a notification sent to this owned phone.
+
+    Only a button that the notification really had is accepted, and each request ID fires once.
+    """
+    if not (runtime := _runtime(hass, connection, msg)):
+        return
+    try:
+        status, data = await runtime.engine.press_notification(
+            connection.user.id, msg["device_id"], msg["notification_id"], msg["action"], msg["request_id"])
+    except ContractError as err:
+        _error(connection, msg, err)
+        return
+    if data is not None:
+        hass.bus.async_fire(live_updates.EVENT, data, context=Context(user_id=connection.user.id))
+    connection.send_result(msg["id"], {"status": status})

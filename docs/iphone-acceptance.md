@@ -28,6 +28,13 @@ For each row, record the provider result, the app observation and what the user 
 | Harmless button action | Use a separately approved harmless HA action. Verify locked/unlocked authentication, the observed result, repeated-tap suppression and offline feedback. A service acknowledgement alone is not proof of an equipment state change. | Pending |
 | Expiry and recovery | Check test expiry, stale presentation and an approved app relaunch/provider restart. Confirm pending updates/ends reconcile without a duplicate start. Do not restart the household provider without approval. | Pending |
 | Ordinary notification | With notification permission enabled, send one approved harmless notification while the app is closed, observe it and verify its link. Provider acceptance alone remains insufficient. | Pending |
+| Closed-app token | With the app closed, start an activity on a phone that can reach Home Assistant. Without opening the app, confirm that the dashboard reports the update token and that an update arrives. | Pending |
+| Out-of-date marker | Set `stale_minutes: 15`. Confirm that a quiet activity stays current for 30 minutes, then stop the test provider and confirm that the card is marked as out of date. | Pending |
+| Alerts | Make an alert's condition turn true during a run. Confirm that the phone lights up once and that the card shows the new content. | Pending |
+| Restart at the limit | Use `max_hours: 0.25` with `restart_at_limit: true`. Confirm that one new card replaces the old one. | Pending |
+| Fallback notification | Turn on `fallback_notification` and cause an unconfirmed start. Confirm one ordinary notification, and none after a confirmed start. | Pending |
+| Rich notification | Send a time-sensitive notification with a camera picture and two harmless buttons, at home and away. Confirm the picture, the Focus behaviour, a press from the Lock Screen, and the message when Home Assistant cannot be reached. | Pending |
+| Apple Watch and CarPlay | Compare the small card with the dashboard's preview for a progress, a timer and a status activity. | Pending |
 
 ## Additional release coverage
 

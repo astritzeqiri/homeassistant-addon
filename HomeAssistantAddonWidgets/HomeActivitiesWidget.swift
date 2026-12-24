@@ -6,7 +6,7 @@ import WidgetKit
 struct HomeActivitiesWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: HomeActivity.self) { context in
-            LockScreenCard { card(context) }
+            LiveActivityCard(view: context.state.view, stale: context.isStale) { card(context) }
                 .widgetURL(destination(context))
         } dynamicIsland: { context in
             let view = context.state.view
@@ -24,6 +24,7 @@ struct HomeActivitiesWidget: Widget {
             }
             .widgetURL(destination(context))
         }
+        .drawnForWatchAndCarPlay()
     }
 
     private func card(_ context: ActivityViewContext<HomeActivity>, expanded: Bool = false) -> some View {
@@ -45,6 +46,51 @@ struct HomeActivitiesWidget: Widget {
             context.state.view.url.map { URLQueryItem(name: "url", value: $0) }
         ].compactMap { $0 }
         return parts.url
+    }
+}
+
+private extension WidgetConfiguration {
+    /// Without this, Apple Watch and CarPlay show only the two small Dynamic Island items.
+    func drawnForWatchAndCarPlay() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) {
+            return supplementalActivityFamilies([.small])
+        } else {
+            return self
+        }
+    }
+}
+
+/// The Lock Screen card, or the small one on Apple Watch and CarPlay.
+private struct LiveActivityCard<Content: View>: View {
+    let view: ActivityView
+    let stale: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            FamilyCard(view: view, stale: stale) { content }
+        } else {
+            LockScreenCard { content }
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct FamilyCard<Content: View>: View {
+    let view: ActivityView
+    let stale: Bool
+    @ViewBuilder let content: Content
+    @Environment(\.activityFamily) private var family
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if family == .small {
+            SmallActivityCard(view: view, stale: stale)
+                .padding(SmallActivityCard.insets)
+                .activityBackgroundTint(ActivityPalette.panel(scheme))
+        } else {
+            LockScreenCard { content }
+        }
     }
 }
 

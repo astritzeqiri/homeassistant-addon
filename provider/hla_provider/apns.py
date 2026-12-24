@@ -25,7 +25,14 @@ COMMON = {"schema_version", "dispatch_id", "environment", "token_kind", "token",
 REQUIRED = COMMON | {"content_state"}
 OPTIONAL = {"attributes_type", "attributes", "alert", "input_push_token", "stale_date", "dismissal_date"}
 NOTIFICATION_FIELDS = {"title": 120, "subtitle": 120, "body": 1024, "thread_id": 64, "url": 200, "installation": 32}
-INTERRUPTION_LEVELS = ("passive", "active")
+INTERRUPTION_LEVELS = ("passive", "active", "time-sensitive")
+# What this version accepts beyond the first v1 envelope. ``/v1/health`` reports it, so the
+# integration sends an older provider only what that provider validates.
+FEATURES = ("update_alert", "rich_notifications")
+MAX_NOTIFICATION_ACTIONS = 4
+NOTIFICATION_ACTION = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+SYMBOL = re.compile(r"^[a-z0-9]+(\.[a-z0-9]+){0,7}$")
+IMAGE = re.compile(r"^(/(?!/)|https://)[^\s]{1,1000}$")
 COLLAPSE_ID = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 TOKEN_REASONS = {"BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"}
 
@@ -94,16 +101,17 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
     for name in ("stale_date", "dismissal_date"):
         if name in envelope and (not _int(envelope[name]) or envelope[name] <= 0):
             raise EnvelopeError(f"invalid_{name}")
+    # Apple documents an alert for starts, which need one, and updates, but not for ends.
+    if "alert" in envelope and event in ("start", "update"):
+        _validate_alert(envelope["alert"])
     if event == "start":
         if envelope.get("attributes_type") != "HomeActivity" or not isinstance(envelope.get("attributes"), dict):
             raise EnvelopeError("invalid_attributes")
-        alert = envelope.get("alert")
-        if not isinstance(alert, dict) or set(alert) != {"title", "body"} or not all(
-                isinstance(alert[name], str) and 0 < len(alert[name]) <= 120 for name in alert):
+        if "alert" not in envelope:
             raise EnvelopeError("invalid_alert")
         if "dismissal_date" in envelope:
             raise EnvelopeError("invalid_event")
-    elif {"attributes_type", "attributes", "alert", "input_push_token"} & keys:
+    elif {"attributes_type", "attributes", "input_push_token"} & keys or (event == "end" and "alert" in keys):
         raise EnvelopeError("invalid_event")
     if event == "update" and "dismissal_date" in envelope:
         raise EnvelopeError("invalid_event")
@@ -112,9 +120,33 @@ def validate_envelope(envelope: Any, *, environment: str, now: float | None = No
     return envelope
 
 
+def _validate_alert(alert: Any) -> None:
+    if not isinstance(alert, dict) or not {"title", "body"} <= set(alert) <= {"title", "body", "sound"}:
+        raise EnvelopeError("invalid_alert")
+    if not all(isinstance(alert[name], str) and 0 < len(alert[name]) <= 120 for name in ("title", "body")):
+        raise EnvelopeError("invalid_alert")
+    if not isinstance(alert.get("sound", False), bool):
+        raise EnvelopeError("invalid_alert")
+
+
+def _validate_actions(actions: Any) -> None:
+    if not isinstance(actions, list) or not 0 < len(actions) <= MAX_NOTIFICATION_ACTIONS:
+        raise EnvelopeError("invalid_notification")
+    for action in actions:
+        if (not isinstance(action, dict) or not {"id", "title"} <= set(action) <= {"id", "title", "symbol", "destructive"}
+                or not isinstance(action["id"], str) or not NOTIFICATION_ACTION.match(action["id"])
+                or not isinstance(action["title"], str) or not 0 < len(action["title"]) <= 40
+                or not isinstance(action.get("destructive", False), bool)
+                or ("symbol" in action and not (isinstance(action["symbol"], str) and SYMBOL.match(action["symbol"])))):
+            raise EnvelopeError("invalid_notification")
+    if len({action["id"] for action in actions}) != len(actions):
+        raise EnvelopeError("invalid_notification")
+
+
 def _validate_notification(envelope: dict[str, Any]) -> None:
     note = envelope["notification"]
-    if not isinstance(note, dict) or not set(note) <= {*NOTIFICATION_FIELDS, "sound", "interruption_level"}:
+    if not isinstance(note, dict) or not set(note) <= {*NOTIFICATION_FIELDS, "sound", "interruption_level", "image",
+                                                       "actions"}:
         raise EnvelopeError("invalid_notification")
     for name, limit in NOTIFICATION_FIELDS.items():
         if name in note and not (isinstance(note[name], str) and 0 < len(note[name]) <= limit):
@@ -125,6 +157,10 @@ def _validate_notification(envelope: dict[str, Any]) -> None:
         raise EnvelopeError("invalid_notification")
     if note.get("interruption_level", "active") not in INTERRUPTION_LEVELS:
         raise EnvelopeError("invalid_notification")
+    if "image" in note and not (isinstance(note["image"], str) and IMAGE.match(note["image"])):
+        raise EnvelopeError("invalid_notification")
+    if "actions" in note:
+        _validate_actions(note["actions"])
     collapse = envelope.get("collapse_id")
     if collapse is not None and not (isinstance(collapse, str) and COLLAPSE_ID.match(collapse)):
         raise EnvelopeError("invalid_collapse_id")
@@ -141,6 +177,11 @@ def payload(envelope: dict[str, Any]) -> dict[str, Any]:
         if "thread_id" in note:
             aps["thread-id"] = note["thread_id"]
         body: dict[str, Any] = {"aps": aps}
+        if "image" in note or "actions" in note:
+            # The app's notification extension loads the picture and adds the buttons.
+            aps["mutable-content"] = 1
+            body.update({key: note[key] for key in ("image", "actions") if key in note})
+            body["notification_id"] = envelope["dispatch_id"]
         # Read by the app when the notification is opened; see RemoteActivities.destination.
         for key in ("url", "installation"):
             if key in note:
@@ -154,9 +195,12 @@ def payload(envelope: dict[str, Any]) -> dict[str, Any]:
     if envelope["event"] == "start":
         aps["attributes-type"] = envelope["attributes_type"]
         aps["attributes"] = envelope["attributes"]
-        aps["alert"] = envelope["alert"]
         if envelope.get("input_push_token"):
             aps["input-push-token"] = 1
+    if "alert" in envelope:
+        aps["alert"] = {name: envelope["alert"][name] for name in ("title", "body")}
+        if envelope["alert"].get("sound"):
+            aps["alert"]["sound"] = "default"
     if "stale_date" in envelope:
         aps["stale-date"] = envelope["stale_date"]
     if "dismissal_date" in envelope:

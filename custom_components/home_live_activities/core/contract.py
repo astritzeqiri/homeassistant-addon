@@ -31,6 +31,10 @@ APPLE_REFERENCE_EPOCH = 978_307_200
 MAX_ACTIVITY_DATA_BYTES = 4096
 # Apple keeps a Live Activity active for at most eight hours.
 MAX_ACTIVE_LIFETIME = timedelta(hours=8)
+# Without a push for this long the phone marks the activity as out of date. The engine sends the
+# same content again halfway, so only an activity Home Assistant cannot reach is marked.
+STALE_MINUTES = 60
+STALE_RANGE = (15, 480)
 
 EVENTS = ("start", "update", "end")
 # Every activity is drawn from the blocks in ``core/view.py``. Home Assistant
@@ -47,6 +51,7 @@ TEMPLATE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 REQUEST_FIELDS = {
     "schema_version", "device_id", "activity_key", "activity_type", "request_id",
     "issued_at", "deadline", "content", "dismissal", "alert",
+    "stale_minutes", "fallback_notification",
 }
 
 
@@ -62,6 +67,10 @@ class ContractError(ValueError):
 class Alert:
     title: str
     body: str
+    sound: bool = False
+
+    def wire(self) -> dict[str, Any]:
+        return {"title": self.title, "body": self.body, **({"sound": True} if self.sound else {})}
 
 
 @dataclass(frozen=True)
@@ -76,6 +85,8 @@ class DispatchRequest:
     content: dict[str, Any] | None = None
     dismissal: str | datetime = "immediate"
     alert: Alert | None = None
+    stale_minutes: int | None = None
+    fallback_notification: bool = False
 
 
 def _fail(code: str, message: str) -> ContractError:
@@ -161,17 +172,29 @@ def parse_request(event: str, raw: Any) -> DispatchRequest:
     alert = None
     if raw.get("alert") is not None:
         value = raw["alert"]
-        if event != "start" or not isinstance(value, dict) or set(value) - {"title", "body"}:
-            raise _fail("invalid_field", "alert is an object with title and body, set only on start")
+        if event == "end" or not isinstance(value, dict) or set(value) - {"title", "body", "sound"}:
+            raise _fail("invalid_field", "alert is an object with title, body and sound, not used when an activity ends")
         title, body = value.get("title"), value.get("body")
         if not all(isinstance(text, str) and 0 < len(text) <= 120 for text in (title, body)):
             raise _fail("invalid_field", "alert title and body must be 1-120 characters")
-        alert = Alert(title, body)
+        if not isinstance(value.get("sound", False), bool):
+            raise _fail("invalid_field", "alert sound must be true or false")
+        alert = Alert(title, body, value.get("sound", False))
+
+    stale = raw.get("stale_minutes")
+    fallback = raw.get("fallback_notification", False)
+    if event != "start" and (stale is not None or fallback):
+        raise _fail("invalid_field", "stale_minutes and fallback_notification are set only when an activity starts")
+    if stale is not None and (isinstance(stale, bool) or not isinstance(stale, int)
+                              or not STALE_RANGE[0] <= stale <= STALE_RANGE[1]):
+        raise _fail("invalid_field", f"stale_minutes must be {STALE_RANGE[0]}-{STALE_RANGE[1]}")
+    if not isinstance(fallback, bool):
+        raise _fail("invalid_field", "fallback_notification must be true or false")
 
     return DispatchRequest(
         event=event, device_id=device_id, activity_key=key, activity_type=activity_type,
         request_id=request_id, issued_at=issued_at, deadline=deadline, content=content,
-        dismissal=dismissal, alert=alert,
+        dismissal=dismissal, alert=alert, stale_minutes=stale, fallback_notification=fallback,
     )
 
 
@@ -242,16 +265,17 @@ def provider_envelope(
         "event": event,
         "timestamp": unix(sent_at),
         "expires_at": unix(expires_at),
-        "priority": 5 if event == "update" else 10,
+        # Low priority does not count towards Apple's update budget; an alert must arrive now.
+        "priority": 5 if event == "update" and alert is None else 10,
         "content_state": state,
     }
     if event == "start":
         envelope["attributes_type"] = ATTRIBUTES_TYPE
         envelope["attributes"] = attrs
-        if alert:
-            envelope["alert"] = {"title": alert.title, "body": alert.body}
         if input_push_token:
             envelope["input_push_token"] = True
+    if alert and event != "end":
+        envelope["alert"] = alert.wire()
     if stale_at is not None:
         envelope["stale_date"] = unix(stale_at)
     if dismiss_at is not None:

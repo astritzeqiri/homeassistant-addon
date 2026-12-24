@@ -37,6 +37,10 @@ Keep an eye on the washing machine, tomorrow’s bins, a 3D print or garden wate
 - **Starting points you can make your own** — entity state, waste collection, 3D printing and watering presets, or a blank activity.
 - **Home Assistant decides when** — use entity states, templates and calendars to start, update and end activities. YAML definitions work alongside the visual editor.
 - **Buttons connected to your home** — map selected buttons to Home Assistant actions, with ownership checks and duplicate suppression.
+- **Alerts when it matters** — updates stay silent, and the changes you choose light up the phone.
+- **Apple Watch and CarPlay** — a small card made from the same activity, on iOS 18 and later.
+- **Entities for automations** — whether each activity is running, each phone is ready and the push provider answers.
+- **Rich notifications** — time-sensitive, with pictures and buttons.
 - **Automation-friendly notifications** — each registered phone gets a `notify.live_activities_<phone>` action. Supported Companion app Live Activity fields work with a changed action name; [see examples](docs/custom-activities.md#live-activities-from-an-action).
 - **A provider you host** — on Home Assistant OS, the integration manages the push add-on through Supervisor. Container and Core installations can use an external provider.
 - **Try it first** — an offline iPhone demo, dashboard previews and an explicit provider test mode help you explore before configuring Apple delivery.

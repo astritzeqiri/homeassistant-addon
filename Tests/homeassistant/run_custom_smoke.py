@@ -327,6 +327,7 @@ async def test_core(config_path: Path):
             assert len(preview["block_paths"]) == len(preview["content"]["blocks"]), preview
             assert preview["presentation"] == {
                 "max_height": 160, "lock_padding": 14, "expanded_insets": 35, "max_blocks": 8, "densities": 3,
+                "small_width": 152, "small_height": 70,
             }, preview
             assert preview["content"]["blocks"][-1]["items"][0]["image"] == "/local/waste/bio.png", preview
             assert len(events()) == before_dashboard, "preview never dispatches"
@@ -364,7 +365,8 @@ async def test_core(config_path: Path):
             persisted = (await admin_socket("dashboard/read"))["result"]
             assert any(item["definition"] == current for item in persisted["activities"])
             assert events()[before_dashboard:] == ["start"], "reload keeps the same run"
-            assert persisted["provider"] == {"state": "test", "environment": "development"}, persisted["provider"]
+            assert persisted["provider"] == {"state": "test", "environment": "development",
+                                             "features": ["update_alert", "rich_notifications"]}, persisted["provider"]
             evidence = next(item["delivery"] for item in persisted["activities"] if item["id"] == "dryer")
             assert evidence["activity"][new["device_id"]]["observed_at"]
             assert evidence["activity"][new["device_id"]]["update_token_ready"]

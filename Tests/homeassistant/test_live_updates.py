@@ -211,11 +211,17 @@ class ExtraTests(TestCase):
         self.assertTrue(live.wanted(live.from_notify("all", "clear_notification", None, {"tag": "w"})))
         plain = live.from_notify("all", "Door open", "Alarm", {
             "subtitle": "Front", "url": "/lovelace/0", "push": {"sound": "none", "interruption-level": "passive"},
-            "group": "doors", "image": "/local/x.jpg", "actions": [{"action": "A", "title": "A"}]})
+            "group": "doors", "image": "/local/x.jpg", "badge": 3, "actions": [
+                {"action": "A", "title": "A", "activationMode": "background"}, {"action": "REPLY", "title": "Reply"},
+                {"action": "URI", "title": "Open", "uri": "/lovelace/0"}]})
         self.assertEqual(plain, {"device_id": "all", "message": "Door open", "title": "Alarm", "subtitle": "Front",
                                  "url": "/lovelace/0", "group": "doors", "sound": False,
-                                 "interruption_level": "passive"})
+                                 "interruption_level": "passive", "image": "/local/x.jpg",
+                                 "actions": [{"action": "A", "title": "A"}]})
         core.notifications.parse(plain)
+        urgent = live.from_notify("all", "Leak", None, {"push": {"interruption-level": "critical"},
+                                                        "attachment": {"url": "http://x.example/a.jpg"}})
+        self.assertEqual(urgent, {"device_id": "all", "message": "Leak", "interruption_level": "time_sensitive"})
 
     def test_a_button_press_reports_the_action_as_written(self):
         engine, _, clock = make()

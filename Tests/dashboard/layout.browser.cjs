@@ -53,6 +53,17 @@ async function checkLayout() {
     assert(get('preview-fit').textContent.includes(fit.overflow ? 'Too much content' : 'layout'), 'Fit result visible');
     checks.push({ width, surface, text, ...fit });
   }
+  // The Apple Watch and CarPlay card: title, status and progress, without buttons, in the smallest watch size.
+  get('preview-surface').value = 'small';
+  const smallFit = panel.fitPreview();
+  const smallCard = panel.shadowRoot.querySelector('.small-card');
+  assert(!smallFit.overflow && smallFit.height <= 70 && smallCard.getBoundingClientRect().width === 152, `Watch card fits ${JSON.stringify(smallFit)}`);
+  assert(smallCard.textContent.includes('Roborock') && smallCard.textContent.includes('Running') && smallCard.textContent.includes('68%'), 'Watch card content');
+  assert(!smallCard.textContent.includes('Pause') && panel.shadowRoot.querySelector('.live-card').getBoundingClientRect().height === 0, 'Watch card replaces the phone card');
+  assert(get('preview-width').disabled, 'Card width does not apply to the watch');
+  get('preview-surface').value = 'lock';
+  panel.fitPreview();
+  assert(!get('preview-width').disabled && smallCard.getBoundingClientRect().height === 0, 'Phone card returns');
   assert(JSON.stringify(vacuum) === before, 'Server content is immutable');
   assert(JSON.parse(get('payload').textContent).blocks[2].items.length === 4, 'Server data is retained');
   panel.renderPreview({ content: { blocks: Array.from({ length: 8 }, () => ({ type: 'text', style: 'title',
@@ -85,6 +96,40 @@ async function checkLayout() {
   assert(Number(panel.shadowRoot.querySelector('.phone').style.zoom) < 1, 'Narrow sidebar scales phone');
   get('phone').style.width = '';
   await new Promise(resolve => setTimeout(resolve, 100));
+  // Alerts, the out-of-date marker, the restart and the fallback are ordinary form fields.
+  for (const key of ['alerts', 'timing']) panel.shadowRoot.querySelector(`details[data-key="${key}"]`).open = true;
+  panel.shadowRoot.querySelector('[data-action="add-alert"]').click();
+  const change = (selector, value) => {
+    const input = panel.shadowRoot.querySelector(selector);
+    assert(input, `Missing ${selector}`);
+    if (input.type === 'checkbox') input.checked = value; else input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  change('[data-path="alerts.0.message"]', 'The dustbin is full');
+  change('[data-path="alerts.0.sound"]', false);
+  panel.shadowRoot.querySelector('[data-action="condition-mode"][data-path="alerts.0.when"][data-mode="template"]').click();
+  change('[data-condition-template="alerts.0.when"]', "{{ is_state('sensor.bin', 'full') }}");
+  change('[data-path="stale_minutes"]', '45');
+  change('[data-path="restart_at_limit"]', true);
+  change('[data-path="fallback_notification"]', true);
+  assert(JSON.stringify(panel.draft.alerts) === JSON.stringify([{ when: "{{ is_state('sensor.bin', 'full') }}", message: 'The dustbin is full', sound: false }]), JSON.stringify(panel.draft.alerts));
+  assert(panel.draft.stale_minutes === 45 && panel.draft.restart_at_limit === true && panel.draft.fallback_notification === true, 'Timing options are saved');
+  change('[data-path="alerts.0.sound"]', true);
+  assert(!('sound' in panel.draft.alerts[0]), 'Sound is on by default');
+  const fields = get('fields');
+  assert(fields.scrollWidth <= fields.clientWidth + 1, 'Alert fields fit the editor');
+  if (location.hash === '#alerts') {
+    get('preview-surface').value = 'small'; panel.fitPreview();
+    const parts = ['alerts', 'timing'].map((key) => panel.shadowRoot.querySelector(`details[data-key="${key}"]`));
+    panel.shadowRoot.querySelector('main').replaceChildren(...parts, panel.shadowRoot.querySelector('.preview-column'));
+    window.scrollTo(0, 0);
+    document.body.dataset.result = 'PASS alerts screenshot';
+    return;
+  }
+  // The send checks below need the saved definition again.
+  panel.renderEditor({ name: 'Vacuum', enabled: false, source: 'dashboard', definition, status: { state: 'idle', devices: {} } });
+  await panel.preview();
   // Readiness and delivery evidence share the real responsive dashboard.
   const readyPhone = { id: 'fixture-ready', name: 'Ready fixture phone', os_version: '18.2', supports_custom: true,
     activities_enabled: true, token_ready: true, environment: 'production', notifications: 'ready', updated_at: '2026-12-21T12:00:00Z' };
@@ -161,7 +206,7 @@ try {
     const result = spawnSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-background-networking',
       '--no-first-run', `--user-data-dir=${path.join(directory, 'chrome-' + width)}`, `--window-size=${width},1120`,
       '--virtual-time-budget=3000', '--dump-dom', ...(process.env.LAYOUT_SCREENSHOT ? [`--screenshot=${process.env.LAYOUT_SCREENSHOT.replace(/\.png$/, '')}-${width}.png`] : []),
-      `file://${file}${process.env.LAYOUT_SCREENSHOT ? '#delivery' : ''}`], { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
+      `file://${file}${process.env.LAYOUT_SCREENSHOT ? '#' + (process.env.LAYOUT_SECTION || 'delivery') : ''}`], { encoding: 'utf8', timeout: 30000, maxBuffer: 8e6 });
     assert.equal(result.status, 0, result.stderr);
     const report = result.stdout.match(/data-result="([^"]*)"/)?.[1];
     assert.ok(report?.startsWith('PASS'), report || 'Browser fixture did not finish');

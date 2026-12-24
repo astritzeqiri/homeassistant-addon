@@ -18,7 +18,7 @@ Sign in to Home Assistant as an administrator and open **Live Activities** in th
 2. Under **Layout**, add, move and remove blocks, and fill in their fields. Select an `@entity` suggestion to use an entity's state, or enter a Home Assistant template. A list of rows, tiles or buttons can also be one template that renders the list.
 3. Under **Buttons**, give each button an action to run, values to remember, and whether it ends the activity.
 4. Under **Dynamic Island**, choose what the compact and minimal views show. Without a choice they show the header symbol and the first timer, progress or status.
-5. Choose the phones, the timing and, for calendar-based activities, the calendars.
+5. Choose the phones, the timing and, for calendar-based activities, the calendars. Under **Alerts**, choose which changes should light up the phone while the activity runs.
 6. Select **Render preview** to see the blocks with current entity values, and any warnings. The preview sends no push.
 7. After saving, select **Show on my phone** to put the activity on its phones for two minutes with its current content, whatever its condition says. The test uses its own run, so the activity's real run is not touched, and its buttons do nothing during the test. In test mode the provider records it and nothing reaches the phone.
 
@@ -151,7 +151,32 @@ data:
   tag: washer-done
 ```
 
-`device_id` can be a phone name, a device ID, a list of either, or `all`. Optional fields are `subtitle`, `sound`, `interruption_level` (`active` or `passive`), `group`, `tag` and `url`. A path in `url` opens on the Home Assistant that sent the notification. The phone must allow notifications in iOS and have reported its notification token. The action returns each phone's result. APNs acceptance is not proof that the phone displayed the notification.
+`device_id` can be a phone name, a device ID, a list of either, or `all`. Optional fields are `subtitle`, `sound`, `interruption_level` (`active`, `passive` or `time_sensitive`), `group`, `tag`, `url`, `image` and `actions`. A path in `url` opens on the Home Assistant that sent the notification. The phone must allow notifications in iOS and have reported its notification token. The action returns each phone's result. APNs acceptance is not proof that the phone displayed the notification.
+
+### Pictures, buttons and time-sensitive notifications
+
+```yaml
+action: home_live_activities.send_notification
+data:
+  device_id: Kitchen iPhone
+  title: Front door
+  message: Someone is at the door
+  interruption_level: time_sensitive
+  image: /api/camera_proxy/camera.front_door
+  actions:
+    - action: UNLOCK_DOOR
+      title: Unlock
+      icon: sfsymbols:lock.open
+    - action: IGNORE
+      title: Ignore
+      destructive: true
+```
+
+- **Time-sensitive** notifications break through Focus and the notification summary, unless the person turned that off for the app in iOS.
+- **`image`** is a picture on this Home Assistant (`/local/…`, `/media/local/…`, `/api/camera_proxy/…`, `/api/image_proxy/…`) or an `https://` address. Home Assistant signs addresses that need a sign-in for 15 minutes. The phone downloads the picture itself, so it must reach Home Assistant at that moment. If it cannot, the notification arrives without the picture.
+- **`actions`** lists up to four buttons in the Companion app's format. A press fires `home_live_activities_action` with `action`, `tag` and `device_id`, and only for a button that notification had. Buttons work in each phone's last 20 notifications with buttons, however old they are, and need an unlocked iPhone. If Home Assistant cannot be reached, a second notification says that the button did not work. `REPLY` is not supported.
+
+These need push provider 0.5.0 and an app build with the notification extension. An older provider sends the plain notification, and the result lists what was left out.
 
 ## Live Activities from an action
 
@@ -159,7 +184,7 @@ You can send a Live Activity from a script or automation without defining it on 
 
 ### Drop-in for the Companion app's notify actions
 
-Each phone also gets `notify.live_activities_<phone>`, named from the phone the way the Companion app names `notify.mobile_app_<phone>`. An automation that calls `notify.mobile_app_kitchen_iphone` works unchanged after renaming the action to `notify.live_activities_kitchen_iphone`. It keeps the same `message`, `title` and `data`. With `live_update: true` or `clear_notification` it starts, updates or ends a Live Activity. Anything else is an ordinary notification, using `subtitle`, `group`, `tag`, `url`, `push.sound: none` and `push.interruption-level: passive`. Other notification fields are dropped. `notify.live_activities` sends to every phone. The actions follow the phones: renaming a phone on the dashboard renames its action. Two phones with the same name get `_2`, `_3`. The dashboard's **Manage phones** list shows each phone's action, and **Test Live Activity** sends a two-minute test that uses these fields.
+Each phone also gets `notify.live_activities_<phone>`, named from the phone the way the Companion app names `notify.mobile_app_<phone>`. An automation that calls `notify.mobile_app_kitchen_iphone` works unchanged after renaming the action to `notify.live_activities_kitchen_iphone`. It keeps the same `message`, `title` and `data`. With `live_update: true` or `clear_notification` it starts, updates or ends a Live Activity. Anything else is an ordinary notification, using `subtitle`, `group`, `tag`, `url`, `image`, `actions`, `push.sound: none` and `push.interruption-level` (`passive` or `time-sensitive`; `critical` is sent as time-sensitive). Other notification fields are dropped. `notify.live_activities` sends to every phone. The actions follow the phones: renaming a phone on the dashboard renames its action. Two phones with the same name get `_2`, `_3`. The dashboard's **Manage phones** list shows each phone's action, and **Test Live Activity** sends a two-minute test that uses these fields.
 
 ```yaml
 action: notify.live_activities_kitchen_iphone   # was notify.mobile_app_kitchen_iphone
@@ -248,8 +273,30 @@ The iPhone app asks for notification permission and uploads its device token aft
 | `actions` | none | What each button does, by button ID. |
 | `calendars`, `calendar_days` | none, `7` | Up to 12 calendars read into the `events` variable, looking 1 to 31 days ahead. |
 | `max_hours` | `8` | 0.25 to 8. Apple ends Live Activities after eight hours. |
+| `restart_at_limit` | `false` | `true` replaces the activity with a new one at `max_hours` while `active` is still true. See [long activities](#activities-longer-than-eight-hours). |
+| `stale_minutes` | `60` | 15 to 480. The phone marks the activity as out of date when it has heard nothing for this long. |
+| `alerts` | none | Up to 4 changes that light up the phone. See [alerts](#alerts). |
+| `fallback_notification` | `false` | `true` sends an ordinary notification when the phone does not confirm the start within three minutes. |
 | `min_update_seconds` | `30` | 10 to 3600. Changes inside this interval are held and sent together when it passes. A button press is shown at once. |
 | `dismissal` | `immediate` | `default` leaves the final state on the Lock Screen for up to four hours. |
+
+## Alerts
+
+Updates are silent. An alert makes one of them light up the phone and play a sound:
+
+```yaml
+alerts:
+  - when: "{{ is_state('sensor.printer_status', 'paused') }}"
+    title: Print paused
+    message: "{{ states('sensor.printer_error') }}"
+    sound: true
+```
+
+An alert is sent when `when` turns from false to true during a run, not when it is already true at the start. The same alert waits at least five minutes before it repeats. It ignores `min_update_seconds`. A change that also ends the activity, or a phone whose activity cannot be updated yet, gets an ordinary notification instead. A phone that dismissed the activity gets none. Alerts count toward the update budget that iOS gives each activity, so keep them for changes that need attention.
+
+## Activities longer than eight hours
+
+With `restart_at_limit: true`, a new activity replaces the old one at the limit. It keeps the values that buttons remembered. Apple requires an alert to start an activity, so the phone alerts again at each restart. Without it, the activity ends at the limit and stays ended until the next run.
 
 ## Blocks
 
@@ -291,10 +338,11 @@ A press is run once even if the phone retries it. The phone shows a spinner on t
 ## How it behaves
 
 - **Runs.** Each period in which `active` is true is one run, with the key `custom:<id>:<UTC start>`. When `active` turns false, the activity ends with the content rendered at that moment, so a final "Done" state can stay on screen. The next run starts a new activity.
-- **Ended early.** An activity ended by a button, dismissed on the phone, or one that reached `max_hours` stays ended until the next run.
+- **Ended early.** An activity ended by a button, dismissed on the phone, or one that reached `max_hours` without `restart_at_limit` stays ended until the next run.
+- **Out of date.** Home Assistant repeats unchanged content after half of `stale_minutes`, so a quiet activity stays current. If Home Assistant or the provider stops, the phone marks the card as out of date. The same happens on a phone whose app never reported its update token, for example because it could not reach Home Assistant after the start.
 - **Bad values.** A template that fails or renders `unknown`, `unavailable` or an invalid value drops only that field, item or block, and `list_activities` and the preview list it as a warning. If nothing is left, the activity shows a header with its name. Content that would exceed Apple's 4 KB limit loses its last blocks. An `active` template that cannot be rendered leaves a running activity as it is and starts nothing.
 - **Startup.** Templates are tracked only once Home Assistant has started, so entities that are still unavailable during startup cannot end a running activity. Each run is stored, so a restart continues the same activity.
-- **Pushes.** Unchanged content sends nothing. A timer end that moves by less than 30 seconds is not a change. Starts and ends are sent at once. Updates are spaced by `min_update_seconds` and use APNs priority 5.
+- **Pushes.** Unchanged content sends nothing, apart from the repeat above. A timer end that moves by less than 30 seconds is not a change. Starts and ends are sent at once. Updates are spaced by `min_update_seconds` and use APNs priority 5.
 - **Invalid configuration.** A reload with an error changes nothing: the loaded activities keep running, and the action names the activity and field to fix.
 - **Older apps.** The app reports the layout version it can draw when it registers. A phone with an older build is left out of `all`. Listed by ID, it shows `not_supported_by_app` until the app is updated, and the activity starts then.
 - **Earlier waste reminders.** A waste reminder configured with an earlier version becomes a `waste` dashboard activity, built from the waste collection preset with the same calendars, times and phone. Edit it like any other.
@@ -304,9 +352,23 @@ A press is run once even if the phone retries it. The phone shows a spinner on t
 The blocks are drawn by code compiled into the widget extension, and Apple does not let it load new UI or code. Only these need an app update:
 
 - a new kind of block, such as a chart, or a new field on a block;
-- custom images: the app has SF Symbols only, and Live Activities cannot load network images.
+- images anywhere other than on tiles. Tiles can show [images from Home Assistant](activity-images.md); Live Activities cannot load network images themselves.
 
 A new block raises `ActivityView.layoutVersion` in the app and `LAYOUT_VERSION` in [`core/view.py`](../custom_components/home_live_activities/core/view.py). The app ignores fields and skips blocks it does not know, so a newer integration cannot break an older app.
+
+## Apple Watch and CarPlay
+
+On iOS 18 and later, a paired Apple Watch and CarPlay show a small card made from the same blocks: the header symbol and title, one line of status, and the first progress or timer. Nothing needs to be set up. Buttons are not shown there. Choose **Apple Watch and CarPlay** as the preview surface to see it.
+
+## Home Assistant entities
+
+The integration adds entities you can use in automations and on dashboards:
+
+- **Push provider** (connectivity): off when the provider does not answer. It is checked every five minutes, and a repair issue appears after two failures in a row.
+- One sensor for each activity, on while it runs.
+- For each phone, **Ready for activities**, with the `reason` when it is not, and **Last contact**.
+
+Deleting a Home Assistant user also removes their phones and ends the activities on them. Deactivating a user does not.
 
 ## Test a print with the app in the background
 
@@ -316,6 +378,7 @@ In an approved Home Assistant test instance, create a **3D print** activity from
 
 - `python3 -m unittest discover -s Tests/homeassistant` includes [`test_custom_activities.py`](../Tests/homeassistant/test_custom_activities.py), which covers definitions, rendering fallbacks, calendars, buttons, throttling, runs, presets and older apps.
 - [`run_custom_smoke.py`](../Tests/homeassistant/run_custom_smoke.py) runs a YAML activity with buttons and a dashboard activity through HA Core, the integration and the fixture provider in a network-disabled container. Its docstring has the command.
+- [`run_reliability_smoke.py`](../Tests/homeassistant/run_reliability_smoke.py) checks the entities, alerts, notification buttons and pictures, provider checks and deleted users in the same container.
 - The iOS tests decode the published [`examples/apns/custom-*.json`](../examples/apns) payloads, check that unknown blocks are skipped, and check press retries.
 
 ### Phone preview data modes

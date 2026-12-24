@@ -24,6 +24,9 @@ Home Assistant starts, updates and ends Live Activities on registered iPhones, a
 - **Token race.** A remote start can render before the phone reports its update token. Updates and the end are coalesced and held, then sent when the token arrives. If no token arrives within one hour after the deadline, the record expires as `expired_without_update_token`.
 - **Retries.** Provider `retry` outcomes (APNs 429/500/503, provider unreachable) back off from 5 seconds up to 5 minutes and continue until the deadline (one hour past it for an end), always with the latest state. A start sent by an action with `live_update: true` stops after five attempts, because no condition can cancel it. A start that may have reached APNs (timeout after sending, or Home Assistant stopped during the request) is recorded as `start_unconfirmed` and never resent. Permanent rejections are not retried.
 - **Invalid tokens.** APNs `410` or `BadDeviceToken` removes only the token generation that was used. The start or the pending update waits for a new token.
+- **Stale date.** Each push says when its content is out of date: `stale_minutes` later (60 by default), or the deadline if that is sooner. An unchanged activity is pushed again after half that time.
+- **Lost starts.** With `fallback_notification`, a start that the phone has not confirmed after three minutes, or that failed, is followed by one ordinary notification with the same alert text. A phone that shows the activity but cannot reach Home Assistant to confirm it gets both, so this is off by default.
+- **Deleted users.** Deleting a Home Assistant user ends their phones' activities and deletes their tokens. A check at startup covers users deleted while the integration was not loaded.
 - **Bounds.** Lifetime is capped at eight hours. Terminal records are kept seven days to reject late retries, request IDs 32 per record, history 20 entries per record, devices 8 per user.
 
 ## Buttons
@@ -39,6 +42,10 @@ The dashboard’s **Delivery status** separates the current automatic run from t
 **Accepted by push provider** means the provider accepted a request. In test mode it only records that request. In Apple mode it reports APNs acceptance, which does not guarantee delivery or display. **Last app observation** means the app reported the activity state, not that someone checked the Lock Screen. A **server lifecycle closed** timestamp does not prove the phone applied the end. Use the [signed-iPhone acceptance plan](iphone-acceptance.md) to verify appearance and interaction.
 
 The **Delivery readiness** checklist stays available after setup. It checks provider connectivity, Apple mode, phone registration, and each registered phone’s layout support, Live Activities permission, start token and push environment. **Manage phones → Delivery checks** explains each failed check and its recovery step. Phone checks reflect the app’s last sync, which is shown; open the app to refresh that evidence. Readiness is permission to request delivery, not proof of delivery. Notifications have separate permissions and tokens.
+
+## Provider features
+
+`/v1/health` lists what the provider supports: `update_alert` (alerts on updates) and `rich_notifications` (pictures, buttons and time-sensitive). Version 0.5.0 has both. With an older provider, the integration sends update alerts as ordinary notifications, and notifications without the newer fields.
 
 ## Set up a test installation
 
@@ -71,6 +78,7 @@ To roll back, disable the activities or remove the phone (which ends its activit
 - `python3 -m unittest discover -s Tests/homeassistant` runs the contract, view, schema, activity, and engine tests with the real provider validation and APNs wire builder.
 - `python3 -m unittest discover -s Tests/provider` runs the APNs tests. The provider HTTP tests need aiohttp; run them in the HA Core container: `docker run --rm --network none -v "$PWD:/repo:ro" -w /repo --entrypoint python3 ghcr.io/home-assistant/home-assistant:2026.11.0 -m unittest discover -s Tests/provider`.
 - [`run_custom_smoke.py`](../Tests/homeassistant/run_custom_smoke.py) does the same for a YAML activity with buttons and a dashboard activity.
+- [`run_reliability_smoke.py`](../Tests/homeassistant/run_reliability_smoke.py) covers entities, alerts, notification buttons and pictures, provider checks and deleted users.
 - [`run_managed_provider_smoke.py`](../Tests/homeassistant/run_managed_provider_smoke.py) drives the managed setup through HA Core's real config and options flows against a fake Supervisor that starts the real provider from its add-on options: install, restart recovery and its repair issue, APNs key provisioning with Apple delivery replaced by the fixture transport, switching to an external provider, and setup without Supervisor.
 - [`run_phase3_smoke.py`](../Tests/homeassistant/run_phase3_smoke.py) runs HA Core, the integration, and the provider in one network-disabled container, with the fixture APNs transport. Its docstring has the command.
 - The `HomeAssistantAddon` scheme decodes the APNs examples with the Swift models and round-trips them byte for byte.

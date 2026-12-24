@@ -12,12 +12,16 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.auth import EVENT_USER_REMOVED
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import provider_manager
 from .core import storage
 from .core.contract import ContractError
 from .core.engine import Engine, ProviderResult
@@ -30,6 +34,11 @@ CONF_PROVIDER_URL = "provider_url"
 CONF_PROVIDER_TOKEN = "provider_token"
 CONF_PROVIDER_ENVIRONMENT = "provider_environment"
 DUE_INTERVAL = timedelta(seconds=60)
+PROVIDER_INTERVAL = timedelta(minutes=5)
+# Long enough for a phone to load a notification's picture, short because the address gives access to it.
+IMAGE_ACCESS = timedelta(minutes=15)
+# Sent after every registry change and provider check, so entities follow them.
+SIGNAL_UPDATED = f"{DOMAIN}_updated"
 
 
 def provider_url_allowed(url: str) -> bool:
@@ -95,6 +104,8 @@ class Runtime:
         self.engine: Engine | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._writer = storage.RegistryWriter(self.store.async_save)
+        # The last provider check; see provider_manager.async_provider_status.
+        self.provider: dict[str, Any] = {}
 
     @property
     def provider_environment(self) -> str | None:
@@ -110,12 +121,43 @@ class Runtime:
             provider = ProviderClient(self.hass, options[CONF_PROVIDER_URL], options[CONF_PROVIDER_TOKEN])
         self.engine = Engine(data, provider, self.provider_environment if provider else None,
                              clock=dt_util.utcnow, save=self._save)
+        self.engine.sign_image = lambda path: async_sign_path(self.hass, path, IMAGE_ACCESS, use_content_user=True)
         await self._save()
         self.custom = CustomActivities(
             self.hass, self.engine, self._save,
             lambda coroutine, name: self.entry.async_create_task(self.hass, coroutine, name))
         await self.custom.async_initialize(self._activities_yaml, legacy_waste)
         self._unsubs.append(async_track_time_interval(self.hass, self._due, DUE_INTERVAL, name="home_live_activities due"))
+        self._unsubs.append(async_track_time_interval(self.hass, self._check_provider, PROVIDER_INTERVAL,
+                                                      name="home_live_activities provider"))
+
+        @callback
+        def user_removed(_event: Event) -> None:
+            self.entry.async_create_task(self.hass, self.async_remove_users(), "home_live_activities removed user")
+
+        self._unsubs.append(self.hass.bus.async_listen(EVENT_USER_REMOVED, user_removed))
+        # A user can also have been removed while the integration was not loaded.
+        self.entry.async_create_background_task(self.hass, self.async_remove_users(), "home_live_activities users")
+
+    async def async_remove_users(self) -> None:
+        """Forget the phones of deleted Home Assistant users. Deactivated users keep theirs."""
+        assert self.engine is not None and self.custom is not None
+        known = {user.id for user in await self.hass.auth.async_get_users()}
+        if removed := await self.engine.remove_users(known):
+            LOG.info("Removed %s registered phone(s) of deleted Home Assistant users", len(removed))
+            self.custom.devices_changed()
+
+    async def async_check_provider(self) -> dict[str, Any]:
+        """Check the provider, learn what it supports and keep its repair issue up to date."""
+        self.provider = await provider_manager.async_provider_status(self.hass, self.entry)
+        if self.engine and "features" in self.provider:
+            self.engine.provider_features = frozenset(self.provider["features"])
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        return self.provider
+
+    async def _check_provider(self, _now: datetime) -> None:
+        await self.async_check_provider()
+        provider_manager.async_report(self.hass, self.entry, self.provider["state"])
 
     async def async_stop(self) -> None:
         if self.custom:
@@ -129,6 +171,7 @@ class Runtime:
     async def _save(self, force: bool = False) -> None:
         assert self.engine is not None
         await self._writer.save(self.engine.data, force=force)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
     async def _due(self, _now: datetime) -> None:
         if self.engine:

@@ -308,7 +308,7 @@ class DeliveryFailureTests(TestCase):
                                    state="active")
             provider.script(*[(503, "ServiceUnavailable")] * 10)
             await engine.update(request("update", device, ("paper",)))
-            for _ in range(60):
+            for _ in range(50):  # Short of the refresh that follows half an hour after recovery.
                 clock.advance(minutes=1)
                 await engine.process_due()
             self.assertEqual(len(provider.pushes), 12)

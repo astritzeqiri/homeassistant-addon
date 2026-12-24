@@ -184,7 +184,7 @@
         },
         "interruption_level": {
           "name": "Interruption level",
-          "description": "Passive notifications arrive quietly without lighting the screen."
+          "description": "Passive notifications arrive quietly without lighting the screen. Time-sensitive ones break through Focus and the notification summary."
         },
         "group": {
           "name": "Group",
@@ -197,6 +197,14 @@
         "url": {
           "name": "Open on tap",
           "description": "A Home Assistant path such as /lovelace/home, or an https:// link."
+        },
+        "image": {
+          "name": "Picture",
+          "description": "A picture on Home Assistant, such as /local/door.jpg, /media/local/door.jpg or /api/camera_proxy/camera.front_door, or an https:// address. The phone must be able to reach it."
+        },
+        "actions": {
+          "name": "Buttons",
+          "description": "Up to four buttons in the Companion app's format: action, title, and optionally icon and destructive. A press fires the home_live_activities_action event. A Live Activity shows up to three."
         },
         "live_update": {
           "name": "Live Activity",
@@ -285,6 +293,38 @@
     "provider_unavailable": {
       "title": "The push provider is not answering",
       "description": "Live Activity pushes are held until the managed push provider answers ({reason}). Open Settings → Devices & services → Home Live Activities → Configure and choose **Restart provider**. If that fails, check the Home Live Activities Push add-on's log."
+    },
+    "external_provider_unavailable": {
+      "title": "The push provider is not answering",
+      "description": "Live Activity pushes are held until the push provider answers ({reason}). Check that it is running and that Home Assistant can reach it, then open Settings → Devices & services → Home Live Activities → Configure to check its address and credential."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "provider": {
+        "name": "Push provider",
+        "state_attributes": {
+          "delivery": {
+            "name": "Delivery"
+          },
+          "environment": {
+            "name": "Environment"
+          }
+        }
+      },
+      "phone_ready": {
+        "name": "Ready for activities",
+        "state_attributes": {
+          "reason": {
+            "name": "Reason"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "last_contact": {
+        "name": "Last contact"
+      }
     }
   }
 }

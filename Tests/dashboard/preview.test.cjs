@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const context = vm.createContext({ structuredClone, clearTimeout, HTMLElement: class {}, customElements: { get: () => true } });
-vm.runInContext(fs.readFileSync('custom_components/home_live_activities/dashboard.js', 'utf8') + '\nglobalThis.demo = demoPreview; globalThis.Panel = HomeLiveActivities;', context);
+vm.runInContext(fs.readFileSync('custom_components/home_live_activities/dashboard.js', 'utf8') + '\nglobalThis.demo = demoPreview; globalThis.Panel = HomeLiveActivities; globalThis.small = smallSummary;', context);
 const now = Date.parse('2026-12-20T12:00:00Z');
 const definition = {
   name: 'Irrigation', accent: 'teal', enabled: false,
@@ -71,7 +71,7 @@ test('preview presentation budget matches the integration and native card insets
   const policy = vm.runInContext('presentationPolicy', context);
   const python = fs.readFileSync('custom_components/home_live_activities/core/view.py', 'utf8');
   const swift = fs.readFileSync('Shared/ActivityPresentation.swift', 'utf8');
-  for (const key of ['max_height', 'lock_padding', 'expanded_insets', 'densities']) {
+  for (const key of ['max_height', 'lock_padding', 'expanded_insets', 'densities', 'small_width', 'small_height']) {
     assert.match(python, new RegExp(`"${key}": ${policy[key]}\\b`));
   }
   // The phone and the preview try the same layouts, with the same tight tile-picture sizes.
@@ -133,5 +133,15 @@ test('phone test waits for a valid current preview and saved recipients', async 
     const panel = Object.create(context.Panel.prototype);
     Object.assign(panel, { find: () => ({}), request() { throw new Error('must not send'); }, ...state });
     await panel.testRun();
+  }
+});
+
+// The same cases run against ActivityView.small in Tests/iOS/SmallActivityTests.swift.
+test('watch card picks the same content as the iPhone app', () => {
+  const cases = JSON.parse(fs.readFileSync('Tests/Fixtures/small-card.json', 'utf8'));
+  assert.ok(cases.length >= 5);
+  for (const { name, blocks, expected } of cases) {
+    const { symbol, title, status, detail, progress, timer } = context.small({ blocks });
+    assert.deepEqual(JSON.parse(JSON.stringify({ symbol, title, status, detail, progress: progress?.value, timer: Boolean(timer) })), expected, name);
   }
 });

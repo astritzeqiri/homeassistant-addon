@@ -77,7 +77,7 @@ class Runner:
         self.warnings: list[str] = []
         self.events: list[dict[str, Any]] | None = None if definition["calendars"] else []
         self._tree = {name: _compile(self.hass, definition[name])
-                      for name in ("active", "accent", "url", "blocks", "compact")}
+                      for name in ("active", "accent", "url", "blocks", "compact", "alerts")}
         self._lock = asyncio.Lock()
         self._stopped = False
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -185,13 +185,16 @@ class Runner:
         warnings: list[str] = []
         variables = self.variables()
         values = {name: self._render(value, name, variables, warnings, name in PARSED)
-                  for name, value in self._tree.items()}
+                  for name, value in self._tree.items() if name != "alerts"}
+        alerts = [{name: self._render(alert.get(name), f"alerts[{index}].{name}", variables, warnings, name == "when")
+                   for name in ("when", "title", "message")} for index, alert in enumerate(self._tree["alerts"])]
         active = custom.truthy(values.pop("active", None))
         if self.events is None:
             warnings.append("calendars: events are not available yet")
             active = None
         rendered = custom.build_content(self.definition, values, ZoneInfo(self.hass.config.time_zone))
         rendered.warnings[:0] = warnings
+        rendered.alerts = custom.build_alerts(self.definition, alerts)
         return active, rendered
 
     def validate_templates(self) -> None:
@@ -214,7 +217,8 @@ class Runner:
             self.warnings = rendered.warnings
             engine = self.owner.engine
             self.status = await custom.reconcile(engine, self.definition, engine.data["custom"]["runs"],
-                                                 active=active, content=rendered.content, now=dt_util.utcnow())
+                                                 active=active, content=rendered.content, now=dt_util.utcnow(),
+                                                 alerts=rendered.alerts)
             await self.owner.save()
             if self.warnings:
                 LOG.debug("Activity %s rendered with fallbacks: %s", self.definition["id"], self.warnings)
@@ -440,6 +444,7 @@ class CustomActivities:
                 runner.events = await self.read_events(definition)
         active, rendered = runner.render()
         return {"active": active, "content": rendered.content, "warnings": rendered.warnings,
+                "alerts": [{name: alert[name] for name in ("on", "title", "body")} for alert in rendered.alerts],
                 "variables": runner.variables(), "presentation": view.PRESENTATION, "block_paths": rendered.block_paths}
 
     async def test_run(self, ident: str, content: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -601,6 +606,9 @@ class CustomActivities:
     def _status(self, ident: str) -> dict[str, Any]:
         runner = self._runners.get(ident)
         return runner.status if runner else {"state": "waiting_for_start"}
+
+    def state(self, ident: str) -> str:
+        return str(self._status(ident).get("state"))
 
     def status(self) -> dict[str, Any]:
         runs = self.engine.data["custom"]["runs"]

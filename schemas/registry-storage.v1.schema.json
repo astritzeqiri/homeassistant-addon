@@ -167,6 +167,51 @@
                 "type": "string"
               }
             }
+          },
+          "offered": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Recent notifications with buttons, so only a button that was sent can be pressed, once per request. Added in minor version 6.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "actions",
+                "tag",
+                "at",
+                "pressed"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "maxItems": 4,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tag": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "at": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
+                },
+                "pressed": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -207,7 +252,10 @@
           "pending",
           "outbox",
           "request_ids",
-          "history"
+          "history",
+          "stale_minutes",
+          "pushed_at",
+          "fallback"
         ],
         "properties": {
           "device_id": {
@@ -325,6 +373,28 @@
             "items": {
               "type": "object"
             }
+          },
+          "stale_minutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 480,
+            "description": "The phone marks the activity as out of date this long after its last push. Added in minor version 6."
+          },
+          "pushed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When APNs last accepted a start or update"
+          },
+          "fallback": {
+            "enum": [
+              null,
+              "armed",
+              "sent",
+              "failed"
+            ],
+            "description": "The ordinary notification sent when the phone does not confirm the start"
           }
         }
       }
@@ -405,6 +475,41 @@
               "urgent": {
                 "type": "boolean",
                 "description": "Send the next update without waiting for min_update_seconds"
+              },
+              "alerts": {
+                "type": "object",
+                "maxProperties": 4,
+                "description": "Each alert's last condition and when it was last sent. Added in minor version 6.",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "on",
+                    "at"
+                  ],
+                  "properties": {
+                    "on": {
+                      "type": "boolean"
+                    },
+                    "at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "continued": {
+                "type": "boolean",
+                "description": "This run took over from one that reached its time limit"
+              },
+              "skip": {
+                "type": "array",
+                "description": "Phones that dismissed the activity before it restarted",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }

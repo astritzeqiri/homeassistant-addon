@@ -96,6 +96,35 @@ extension ActivityView {
     }
 
     var minimal: Glance { compact?.minimal ?? leading }
+
+    /// What the Apple Watch and CarPlay card shows. `smallSummary` in dashboard.js uses the same rules.
+    struct Small: Equatable {
+        var symbol: String?
+        var title: String
+        var status: String?
+        var detail: String?
+        var color: String?
+        var progress: ActivityBlock.ProgressBlock?
+        var timer: ActivityBlock.TimerBlock?
+    }
+
+    var small: Small {
+        let blocks = blocks.flatMap { block in
+            if case .columns(let columns) = block { columns.items } else { [block] }
+        }
+        func first<T>(_ pick: (ActivityBlock) -> T?) -> T? { blocks.lazy.compactMap(pick).first }
+        let header = first { if case .header(let value) = $0 { value } else { nil } }
+        let text = first { if case .text(let value) = $0 { value.text } else { nil } }
+        let progress = first { if case .progress(let value) = $0 { value } else { nil } }
+        let timer = first { if case .timer(let value) = $0 { value } else { nil } }
+        let row = first { if case .rows(let value) = $0 { value.items.first } else { nil } }
+        let tile = first { if case .tiles(let value) = $0 { value.items.first } else { nil } }
+        let detail = header?.subtitle ?? (header?.title == nil ? nil : text) ?? row.map { "\($0.label) \($0.value)" }
+            ?? tile.map { [$0.title, $0.subtitle].compactMap { $0 }.joined(separator: " · ") }
+        return Small(symbol: header?.symbol, title: header?.title ?? text ?? "Home Assistant", status: header?.status,
+                     detail: progress == nil && timer == nil ? detail : nil, color: header?.color,
+                     progress: progress, timer: timer)
+    }
 }
 
 // MARK: - Dynamic Island
@@ -149,6 +178,71 @@ struct TimerText: View {
             Text(timerInterval: Date.now...max(Date.now, timer.end), countsDown: true)
         }
     }
+}
+
+// MARK: - Apple Watch and CarPlay
+
+/// The card in the Smart Stack of a paired Apple Watch and on the CarPlay Dashboard. It is about half as
+/// tall as the Lock Screen card, so it shows the title, status and progress. Buttons stay on the iPhone.
+struct SmallActivityCard: View {
+    let view: ActivityView
+    var stale = false
+    @Environment(\.colorScheme) private var scheme
+
+    /// The smallest size both places use, on a 40 mm Apple Watch, and the inset inside it.
+    static let size = CGSize(width: 152, height: 70)
+    static let insets = EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+
+    var body: some View {
+        let small = view.small
+        let accent = ActivityPalette.accent(view, scheme: scheme)
+        let tint = ActivityPalette.color(small.color, scheme: scheme) ?? accent
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                if let symbol = small.symbol {
+                    Image(systemName: ActivityPalette.drawable(symbol) ?? "house.fill")
+                        .font(.caption.weight(.semibold)).foregroundStyle(tint).accessibilityHidden(true)
+                }
+                Text(small.title).font(.footnote.weight(.semibold))
+            }
+            if stale || small.status != nil || (small.progress != nil && small.timer != nil) {
+                HStack(spacing: 5) {
+                    Text(stale ? "Not updated recently" : small.status ?? "").foregroundStyle(stale ? .secondary : tint)
+                    Spacer(minLength: 0)
+                    if !stale, small.progress != nil, let timer = small.timer { countdown(timer, accent: accent) }
+                }
+                .font(.caption2.weight(.semibold))
+            }
+            if let progress = small.progress {
+                HStack(spacing: 5) {
+                    ProgressView(value: progress.fraction)
+                        .tint(ActivityPalette.color(progress.color, scheme: scheme) ?? accent)
+                        .accessibilityLabel(progress.label ?? "Progress")
+                    Text(progress.text ?? "\(Int((progress.fraction * 100).rounded()))%").fixedSize()
+                }
+                .font(.caption2.weight(.semibold).monospacedDigit())
+            } else if let timer = small.timer {
+                if !stale { countdown(timer, accent: accent).font(.caption.weight(.semibold)) }
+            } else if let detail = small.detail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        // The card cannot grow, so very large text is held to what still fits.
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func countdown(_ timer: ActivityBlock.TimerBlock, accent: Color) -> some View {
+        TimerText(timer: timer.timer)
+            .monospacedDigit()
+            .foregroundStyle(ActivityPalette.color(timer.color, scheme: scheme) ?? accent)
+            .multilineTextAlignment(small ? .trailing : .leading)
+            .frame(maxWidth: 62, alignment: small ? .trailing : .leading)
+    }
+
+    /// Beside the status the countdown sits on the right; alone it starts at the left.
+    private var small: Bool { view.small.progress != nil }
 }
 
 // MARK: - Lock Screen and expanded

@@ -44,6 +44,9 @@ PRESENTATION = {
     "expanded_insets": 35,
     "max_blocks": MAX_BLOCKS,
     "densities": 3,
+    # The Apple Watch and CarPlay card, in the smallest size that both draw it at.
+    "small_width": 152,
+    "small_height": 70,
 }
 MAX_ITEMS = {"rows": 6, "tiles": 4, "buttons": 3, "columns": 3}
 LIMITS = {"title": 60, "subtitle": 80, "status": 24, "text": 160, "label": 40, "value": 40, "glance": 12}

@@ -64,9 +64,40 @@ class ValidationTests(TestCase):
             with self.subTest(code), self.assertRaises(apns.EnvelopeError) as caught:
                 apns.validate_envelope({**envelope(), **change}, environment=environment, now=NOW)
             self.assertEqual(caught.exception.code, code)
-        update = {**envelope("update"), "alert": {"title": "x", "body": "y"}}
+        for change in ({"alert": {"title": "x"}}, {"alert": {"title": "x", "body": "y", "sound": "loud"}},
+                       {"alert": None}):
+            with self.subTest(change), self.assertRaises(apns.EnvelopeError):
+                apns.validate_envelope({**envelope("update"), **change}, environment="development", now=NOW)
         with self.assertRaises(apns.EnvelopeError):
-            apns.validate_envelope(update, environment="development", now=NOW)
+            apns.validate_envelope({**envelope("end"), "alert": {"title": "x", "body": "y"}},
+                                   environment="development", now=NOW)
+
+    def test_update_can_alert_with_sound(self):
+        update = {**envelope("update"), "alert": {"title": "Print paused", "body": "Filament ran out", "sound": True}}
+        apns.validate_envelope(update, environment="development", now=NOW)
+        self.assertEqual(apns.payload(update)["aps"]["alert"],
+                         {"title": "Print paused", "body": "Filament ran out", "sound": "default"})
+        self.assertNotIn("sound", apns.payload(envelope("start"))["aps"]["alert"])
+
+    def test_notification_pictures_and_buttons_need_the_extension(self):
+        base = fixtures.notification_envelope()
+        note = {**base, "notification": {**base["notification"], "interruption_level": "time-sensitive",
+                                         "image": "/api/image/x?authSig=a.b", "actions": [
+                                             {"id": "STOP", "title": "Stop", "destructive": True, "symbol": "stop.fill"}]}}
+        apns.validate_envelope(note, environment="development", now=NOW)
+        body = apns.payload(note)
+        self.assertEqual(body["aps"]["mutable-content"], 1)
+        self.assertEqual(body["aps"]["interruption-level"], "time-sensitive")
+        self.assertEqual(body["actions"][0]["id"], "STOP")
+        self.assertEqual(body["notification_id"], note["dispatch_id"])
+        self.assertNotIn("mutable-content", apns.payload(base)["aps"])
+        for change in ({"image": "http://example.com/a.png"}, {"image": "//example.com/a.png"}, {"actions": []},
+                       {"actions": [{"id": "a b", "title": "x"}]},
+                       {"actions": [{"id": "A", "title": "x"}, {"id": "A", "title": "y"}]},
+                       {"actions": [{"id": str(index), "title": "x"} for index in range(5)]}):
+            with self.subTest(change), self.assertRaises(apns.EnvelopeError):
+                apns.validate_envelope({**base, "notification": {**base["notification"], **change}},
+                                       environment="development", now=NOW)
 
     def test_headers_use_liveactivity_topic(self):
         headers = apns.headers(envelope(), bundle_id="com.example.app", provider_token="t")

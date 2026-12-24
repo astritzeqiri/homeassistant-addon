@@ -149,7 +149,7 @@ struct RemoteDeviceSummary: Equatable, Sendable {
 @MainActor
 @Observable
 final class RemoteActivities {
-    static let shared = RemoteActivities(hub: HAHub())
+    static let shared = RemoteActivities(hub: HAHub(originsFile: RichNotification.originsFile()))
 
     let hub: HAHub
     private(set) var activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
@@ -169,6 +169,7 @@ final class RemoteActivities {
     @ObservationIgnored private var updateTokens: [String: String] = [:]
     @ObservationIgnored private var followed: Set<String> = []
     @ObservationIgnored private var pressing: Set<UUID> = []
+    @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var syncing: (task: Task<Void, Never>, since: ContinuousClock.Instant)?
     @ObservationIgnored private var enrolling: [UUID: Task<Void, Error>] = [:]
     /// What each registration was last told about notifications, to skip repeating it.
@@ -178,13 +179,27 @@ final class RemoteActivities {
 
     private var registered: [HAProfile] { hub.profiles.filter { $0.liveActivityDeviceID != nil } }
 
-    func run() async {
-        await reconcile()
+    /// Begin listening, once per launch. iOS gives a background launch only a few seconds, so this
+    /// must not wait for a window, nor for the network before it listens.
+    func start() {
+        guard running == nil else { return }
+        running = Task { await run() }
+    }
+
+    private func run() async {
         await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.withBackgroundTime("Sync with Home Assistant") { await self.reconcile() } }
             group.addTask { await self.observeAuthorization() }
             group.addTask { await self.observePushToStart() }
             group.addTask { await self.observeNewActivities() }
         }
+    }
+
+    /// Ask iOS to let a request finish when the app is in the background, or about to go there.
+    private func withBackgroundTime(_ name: String, _ work: () async -> Void) async {
+        let time = BackgroundTime(name)
+        await work()
+        time.end()
     }
 
     func clearPendingDestination() {
@@ -384,6 +399,55 @@ final class RemoteActivities {
         pendingDestination = destination(installation: installation, link: link)
     }
 
+    /// A tap on a button of a notification. The automation that sent it decides what the button does.
+    /// The app has no window then, so a problem is reported with a notification of its own.
+    func pressNotification(installation: String?, notificationID: String?, action: String) async {
+        let time = BackgroundTime("Send notification button")
+        defer { time.end() }
+        await hub.reload()
+        guard let notificationID, let profile = installation.flatMap(profile(forInstallation:)),
+              let device = profile.liveActivityDeviceID else {
+            await Self.notifyPressFailed("Open the app and sign in to Home Assistant.")
+            return
+        }
+        let fields: [String: HAJSON] = [
+            "device_id": .string(device), "notification_id": .string(notificationID),
+            "action": .string(action), "request_id": .string(UUID().uuidString)
+        ]
+        var problem: String?
+        do {
+            let result = try await Self.sendPress(fields) { fields in
+                try await hub.command(profile, "home_live_activities/notification/press", fields, mayChangeState: true)
+            }
+            problem = Self.notificationPressProblem(result)
+        } catch { problem = Self.notificationPressProblem(error) }
+        if let problem { await Self.notifyPressFailed(problem) }
+    }
+
+    static func notificationPressProblem(_ result: HAJSON) -> String? {
+        result["status"]?.string == "done" ? nil : "This button is no longer available."
+    }
+
+    static func notificationPressProblem(_ error: Error) -> String {
+        guard let error = error as? HAError else { return unconfirmedPress }
+        switch error {
+        case .commandUncertain: return unconfirmedPress
+        case .unavailable: return "Home Assistant is unreachable."
+        case .integrationUnavailable: return "Update Home Live Activities in Home Assistant."
+        case .forbidden, .notFound: return "This button is no longer available."
+        default: return error.isAddressFailure ? "Home Assistant is unreachable." : "Open the app and sign in to Home Assistant."
+        }
+    }
+
+    private static func notifyPressFailed(_ problem: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = "The button did not work"
+        content.body = problem
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "press-failed", content: content, trigger: nil))
+    }
+
     /// Ask iOS, after the app has explained why.
     func allowNotifications() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
@@ -542,10 +606,13 @@ final class RemoteActivities {
             guard token != pushToStartToken else { continue }
             pushToStartToken = token
             hasPushToStartToken = true
-            for profile in registered {
-                guard let device = profile.liveActivityDeviceID else { continue }
-                _ = try? await hub.command(profile, "home_live_activities/device/push_to_start_token",
-                                           ["device_id": .string(device), "token": .string(token)])
+            await withBackgroundTime("Send start token") {
+                if hub.profiles.isEmpty { await hub.reload() }
+                for profile in registered {
+                    guard let device = profile.liveActivityDeviceID else { continue }
+                    _ = try? await hub.command(profile, "home_live_activities/device/push_to_start_token",
+                                               ["device_id": .string(device), "token": .string(token)])
+                }
             }
         }
     }
@@ -589,6 +656,10 @@ final class RemoteActivities {
 
     private func report(activityID: String, lifecycle: String, installation: String?, state: String,
                         reachable: Set<UUID>? = nil) async {
+        let time = BackgroundTime("Report activity")
+        defer { time.end() }
+        // Right after a launch the servers may not have been read yet.
+        if hub.profiles.isEmpty { await hub.reload() }
         var answers: [String] = []
         let owners = LiveActivityWire.owners(of: installation, in: registered)
         for profile in owners where reachable?.contains(profile.id) ?? true {
@@ -614,5 +685,23 @@ final class RemoteActivities {
     @concurrent private static func endLocally(_ id: String) async {
         guard let activity = Activity<HomeActivity>.activities.first(where: { $0.id == id && !$0.attributes.isDemo }) else { return }
         await activity.end(activity.content, dismissalPolicy: .immediate)
+    }
+}
+
+/// Extra running time from iOS, given back when the work is done or the time runs out.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

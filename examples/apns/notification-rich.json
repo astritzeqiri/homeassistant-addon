@@ -1,0 +1,38 @@
+{
+  "body": {
+    "actions": [
+      {
+        "id": "UNLOCK_DOOR",
+        "symbol": "lock.open",
+        "title": "Unlock"
+      },
+      {
+        "destructive": true,
+        "id": "IGNORE",
+        "title": "Ignore"
+      }
+    ],
+    "aps": {
+      "alert": {
+        "body": "Someone is at the door",
+        "title": "Front door"
+      },
+      "interruption-level": "time-sensitive",
+      "mutable-content": 1,
+      "sound": "default"
+    },
+    "image": "/api/camera_proxy/camera.front_door?authSig=fixture-signature",
+    "installation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "notification_id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6"
+  },
+  "headers": {
+    "apns-collapse-id": "door",
+    "apns-expiration": "1797861600",
+    "apns-id": "7D0E3A55-1B2C-4D5E-8F90-A1B2C3D4E5F6",
+    "apns-priority": "10",
+    "apns-push-type": "alert",
+    "apns-topic": "com.example.homeassistantaddon",
+    "authorization": "bearer <provider-jwt>",
+    "content-type": "application/json"
+  }
+}

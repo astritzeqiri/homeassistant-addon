@@ -41,6 +41,9 @@ REQUEST_ID_MEMORY = 32
 HISTORY_LIMIT = 20
 END_GRACE = timedelta(hours=1)
 TERMINAL_RETENTION = timedelta(days=7)
+# When a phone has not confirmed a start, the optional ordinary notification goes out in this window.
+FALLBACK_AFTER = timedelta(minutes=3)
+FALLBACK_UNTIL = timedelta(minutes=15)
 DEVICE_TOMBSTONE_RETENTION = timedelta(days=30)
 OPEN_PHASES = ("starting", "active", "ending")
 TERMINAL_PHASES = ("ended", "expired", "failed")
@@ -109,6 +112,10 @@ class Engine:
         self.data = data
         self.provider = provider
         self.provider_environment = provider_environment
+        # What the provider said it accepts beyond the first envelope version; see its FEATURES.
+        self.provider_features: frozenset[str] = frozenset()
+        # Gives the phone short access to a protected picture. Set by the runtime.
+        self.sign_image: Callable[[str], str] = lambda path: path
         self._clock = clock
         self._save = save
         self._new_id = new_id
@@ -162,7 +169,7 @@ class Engine:
             device_id = token_hex(16)
             device = devices[device_id] = {
                 "user_id": user_id, "registered_at": now, "push_to_start": None,
-                "push_to_start_generation": 0, "display_name": None, "notifications": None,
+                "push_to_start_generation": 0, "display_name": None, "notifications": None, "offered": [],
             }
         device.update(
             name=name[:64], app_id=app_id[:155], environment=environment, os_version=os_version[:16],
@@ -197,7 +204,7 @@ class Engine:
             raise ContractError("invalid_field", "state must be active, stale, ended or dismissed")
         token = self._token(token) if token is not None else None
         lifecycle_id = lifecycle_id.upper()
-        self._device(user_id, device_id)
+        self._device(user_id, device_id)["updated_at"] = contract.iso(self._clock())
         record = self._by_lifecycle(device_id, lifecycle_id)
         if record is None:
             return {"status": "unknown"}
@@ -249,6 +256,30 @@ class Engine:
             await self._persist()
         finally:
             self._removing.discard(device_id)
+
+    async def remove_users(self, known: set[str]) -> list[str]:
+        """Remove the phones of Home Assistant users that no longer exist, and return their IDs."""
+        gone = [ident for ident, device in self.data["devices"].items()
+                if device["user_id"] not in known and ident not in self._removing]
+        for device_id in gone:
+            await self.remove_device(None, device_id)
+        return gone
+
+    def device_ready(self, device: dict[str, Any]) -> str | None:
+        """Why a new activity cannot be sent to this phone now, or None when it can."""
+        if self.provider is None or self.provider_environment is None:
+            return "provider_not_configured"
+        if device["environment"] != self.provider_environment:
+            return "environment_mismatch"
+        if not device["activities_enabled"]:
+            return "live_activities_disabled"
+        if not supports(device):
+            # An older app cannot decode this type, so nothing would appear. Updating
+            # the app re-registers it, and flush_device then retries the start.
+            return "not_supported_by_app"
+        if device["push_to_start"] is None:
+            return "awaiting_push_to_start_token"
+        return None
 
     def device_status(self, user_id: str | None, device_id: str) -> dict[str, Any]:
         device = self._device(user_id, device_id)
@@ -302,6 +333,10 @@ class Engine:
     async def notify(self, note: notifications.Notification) -> dict[str, Any]:
         """Send one ordinary notification to each selected phone. Nothing is queued or retried later."""
         ids = notifications.resolve(self.data["devices"], note.targets)
+        features = self.provider_features
+        image = note.image
+        if image and image.startswith(notifications.SIGNED_IMAGES):
+            image = self.sign_image(image)
         results = []
         for device_id in ids:
             device = self.data["devices"].get(device_id)
@@ -315,7 +350,10 @@ class Engine:
             token = device["notifications"]["token"]
             envelope = notifications.envelope(
                 note, dispatch_id=self._new_id(), environment=device["environment"], token=token,
-                sent_at=self._clock(), installation_id=self.installation_id)
+                sent_at=self._clock(), installation_id=self.installation_id, features=features, image=image)
+            if "actions" in envelope["notification"]:
+                notifications.offer(device, envelope["dispatch_id"], note, contract.iso(self._clock()))
+                await self._persist()  # The phone may answer before the provider does.
             result = await self._call(envelope)
             if result.outcome == "retry":
                 # The provider refused before sending, so the same dispatch ID is safe to try once more.
@@ -328,7 +366,19 @@ class Engine:
             device["last_notification"] = {"at": contract.iso(self._clock()), "status": status}
             results.append({**entry, "status": status, **({"reason": result.reason} if result.reason and status != "accepted_by_provider" else {})})
         await self._persist()
-        return {"sent": sum(item["status"] == "accepted_by_provider" for item in results), "devices": results}
+        dropped = notifications.unsupported(note, features)
+        return {"sent": sum(item["status"] == "accepted_by_provider" for item in results), "devices": results,
+                **({"not_supported_by_provider": dropped} if dropped else {})}
+
+    async def press_notification(self, user_id: str, device_id: str, notification_id: str, action: str,
+                                 request_id: str) -> tuple[str, dict[str, Any] | None]:
+        """Check a notification button pressed on this user's phone. The event data is returned once."""
+        device = self._device(user_id, device_id)
+        status, data = notifications.pressed(device, notification_id, action, request_id)
+        if data is not None:
+            data["device_id"] = device_id
+            await self._persist()
+        return status, data
 
     # Dispatch ---------------------------------------------------------------
 
@@ -358,7 +408,7 @@ class Engine:
             record.update(lifecycle_id=new_id, attributes=attrs, content=content, content_state=state,
                           phase="starting", ended_at=None, observed_at=None, device_state=None,
                           activitykit_id=None, update_token=None, update_token_generation=0,
-                          pending=None, outbox=None, request_ids=[])
+                          pending=None, outbox=None, request_ids=[], pushed_at=None, fallback=None)
             self._note(record, "scheduled")
             await self._attempt_start(record, device)
             return self._result(record, "scheduled")
@@ -397,7 +447,9 @@ class Engine:
                 "phase": "starting", "status": "scheduled", "created_at": contract.iso(now),
                 "updated_at": contract.iso(now), "deadline": contract.iso(deadline), "ended_at": None,
                 "content": request.content, "content_state": state, "attributes": attrs,
-                "alert": {"title": alert.title, "body": alert.body},
+                "alert": alert.wire(),
+                "stale_minutes": request.stale_minutes or contract.STALE_MINUTES, "pushed_at": None,
+                "fallback": "armed" if request.fallback_notification else None,
                 "last_issued_at": contract.iso(request.issued_at), "activitykit_id": None,
                 "observed_at": None, "device_state": None, "update_token": None,
                 "update_token_generation": 0, "pending": None, "outbox": None,
@@ -495,6 +547,43 @@ class Engine:
                 await self._deliver(record, retry=True)
         elif record["phase"] == "starting" and outbox is None and record["status"] in BLOCKED_START:
             await self._attempt_start(record, device)
+        elif self._needs_refresh(record, now, deadline):
+            record["pending"] = {"event": "update", "content_state": record["content_state"], "dismissal": None,
+                                 "refresh": True}
+            await self._deliver(record)
+        if record["fallback"] == "armed" and record["phase"] in ("starting", "active", "failed"):
+            await self._send_fallback(record, now)
+
+    @staticmethod
+    def _needs_refresh(record: dict[str, Any], now: datetime, deadline: datetime) -> bool:
+        """Whether to repeat the current content so the phone does not mark it as out of date."""
+        if (record["phase"] != "active" or record["pending"] is not None or record["outbox"] is not None
+                or record["update_token"] is None):
+            return False
+        limit = timedelta(minutes=record["stale_minutes"])
+        pushed = contract.parse_utc(record["pushed_at"] or record["created_at"], "pushed_at")
+        return pushed + limit < deadline and pushed + limit / 2 <= now
+
+    async def _send_fallback(self, record: dict[str, Any], now: datetime) -> None:
+        """Send the start's alert as an ordinary notification when the phone never confirmed the start."""
+        age = now - contract.parse_utc(record["created_at"], "created_at")
+        if record["observed_at"] or age > FALLBACK_UNTIL:
+            record["fallback"] = None
+            return
+        if age < FALLBACK_AFTER and record["phase"] != "failed":
+            return
+        note = notifications.Notification(
+            targets=(record["device_id"],), title=record["alert"]["title"], message=record["alert"]["body"],
+            url=record["content"].get("url"))
+        result = await self.notify(note)
+        status = result["devices"][0]["status"] if result["devices"] else "not_found"
+        if status in ("accepted_by_provider", "uncertain", "apns_rejected"):
+            record["fallback"] = "sent" if status != "apns_rejected" else "failed"
+
+    def can_alert(self, record: dict[str, Any]) -> bool:
+        """Whether an update to this activity can light up the phone with an alert now."""
+        return (record["phase"] == "active" and record["update_token"] is not None
+                and "update_alert" in self.provider_features)
 
     def open_records(self, activity_type: str | None = None) -> list[dict[str, Any]]:
         return [record for record in self._open_records() if activity_type in (None, record["activity_type"])]
@@ -594,17 +683,22 @@ class Engine:
             return self._result(record, "rejected", "expired")
         if request.issued_at is not None:
             record["last_issued_at"] = contract.iso(request.issued_at)
-        if state == record["content_state"] and record["pending"] is None:
+        if state == record["content_state"] and record["pending"] is None and request.alert is None:
             await self._persist()
             return self._result(record, "duplicate")
         contract.check_activity_size(None, state)
         record["content_state"] = state
         record["content"] = request.content or record["content"]
         if record["phase"] == "starting":
-            # The start has not been sent yet, so it simply carries the newer state.
+            # The start has not been sent yet, so it simply carries the newer state and alert.
+            if request.alert is not None:
+                record["alert"] = request.alert.wire()
             await self._persist()
             return self._result(record, "updated")
-        record["pending"] = {"event": "update", "content_state": state, "dismissal": None}
+        # A newer update replaces one that is still waiting, but not the alert it carried.
+        alert = request.alert.wire() if request.alert else (record["pending"] or {}).get("alert")
+        record["pending"] = {"event": "update", "content_state": state, "dismissal": None,
+                             **({"alert": alert} if alert else {})}
         await self._deliver(record)
         return self._result(record, "updated")
 
@@ -629,19 +723,7 @@ class Engine:
         await self._deliver(record)
 
     async def _attempt_start(self, record: dict[str, Any], device: dict[str, Any], retry: bool = False) -> None:
-        blocker = None
-        if self.provider is None or self.provider_environment is None:
-            blocker = "provider_not_configured"
-        elif device["environment"] != self.provider_environment:
-            blocker = "environment_mismatch"
-        elif not device["activities_enabled"]:
-            blocker = "live_activities_disabled"
-        elif not supports(device, record["activity_type"]):
-            # An older app cannot decode this type, so nothing would appear. Updating
-            # the app re-registers it, and flush_device then retries the start.
-            blocker = "not_supported_by_app"
-        elif device["push_to_start"] is None:
-            blocker = "awaiting_push_to_start_token"
+        blocker = self.device_ready(device)
         if blocker:
             if record["status"] != blocker:
                 self._note(record, blocker)
@@ -658,11 +740,14 @@ class Engine:
                       next_attempt_at=None, sent_at=contract.iso(now))
         record["outbox"] = outbox
         deadline = contract.parse_utc(record["deadline"], "deadline")
-        alert = contract.Alert(**record["alert"])
+        saved = record["alert"]
+        # Only a provider that accepts alerts on updates knows the sound field.
+        alert = contract.Alert(saved["title"], saved["body"],
+                               bool(saved.get("sound")) and "update_alert" in self.provider_features)
         envelope = contract.provider_envelope(
             dispatch_id=outbox["dispatch_id"], environment=device["environment"], token=token["token"],
             token_kind="push_to_start", event="start", sent_at=now, state=record["content_state"],
-            attrs=record["attributes"], expires_at=deadline, stale_at=deadline, alert=alert,
+            attrs=record["attributes"], expires_at=deadline, stale_at=self._stale_at(record, now, deadline), alert=alert,
             input_push_token=_major(device["os_version"]) >= 18,
         )
         # Persist the reservation before the provider sees it.
@@ -672,6 +757,7 @@ class Engine:
         if result.outcome == "accepted":
             record["outbox"] = None
             record["phase"] = "active"
+            record["pushed_at"] = contract.iso(now)
             self._note(record, "accepted_by_provider", result.apns_id)
             if record["update_token"] is None:
                 self._note(record, "awaiting_update_token")
@@ -679,6 +765,7 @@ class Engine:
             # The start may have reached APNs. Never send it blindly again.
             record["outbox"] = None
             record["phase"] = "active"
+            record["pushed_at"] = contract.iso(now)
             self._note(record, "start_unconfirmed", result.reason)
         elif result.outcome == "token_invalid":
             record["outbox"] = None
@@ -691,7 +778,13 @@ class Engine:
             record["outbox"] = None
             self._finish(record, "failed", "apns_rejected" if result.outcome == "rejected" else "delivery_failed")
             record["history"][-1]["detail"] = (result.reason or str(result.status))[:80]
+            if record["fallback"] == "armed":
+                await self._send_fallback(record, self._clock())
         await self._persist()
+
+    @staticmethod
+    def _stale_at(record: dict[str, Any], now: datetime, deadline: datetime) -> datetime:
+        return min(deadline, now + timedelta(minutes=record["stale_minutes"]))
 
     async def _deliver(self, record: dict[str, Any], retry: bool = False) -> None:
         """Send the latest pending update or end with the record's current update token."""
@@ -732,11 +825,13 @@ class Engine:
             expires_at = now + timedelta(hours=8)
         else:
             expires_at = deadline
+        alert = pending.get("alert") if "update_alert" in self.provider_features else None
         envelope = contract.provider_envelope(
             dispatch_id=outbox["dispatch_id"], environment=device["environment"], token=token["token"],
             token_kind="update", event=pending["event"], sent_at=now, state=pending["content_state"],
             expires_at=max(expires_at, now + timedelta(minutes=1)),
-            stale_at=deadline if pending["event"] == "update" else None, dismiss_at=dismiss_at,
+            stale_at=self._stale_at(record, now, deadline) if pending["event"] == "update" else None,
+            dismiss_at=dismiss_at, alert=contract.Alert(**alert) if alert else None,
         )
         await self._persist()
         result = await self._call(envelope)
@@ -748,7 +843,10 @@ class Engine:
             if pending["event"] == "end":
                 self._finish(record, "ended", "accepted_by_provider")
             else:
-                self._note(record, "accepted_by_provider", result.apns_id)
+                record["pushed_at"] = contract.iso(now)
+                # A refresh repeats known content, so it does not push real events out of the history.
+                if not pending.get("refresh") or record["status"] != "accepted_by_provider":
+                    self._note(record, "accepted_by_provider", result.apns_id)
         elif result.outcome == "token_invalid":
             # Drop only the generation APNs rejected and keep the coalesced state.
             record["outbox"] = None

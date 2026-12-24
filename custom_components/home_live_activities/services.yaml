@@ -40,10 +40,12 @@ send_notification:
     sound: {default: true, selector: {boolean: {}}}
     interruption_level:
       default: active
-      selector: {select: {options: [active, passive]}}
+      selector: {select: {options: [active, passive, time_sensitive]}}
     group: {example: laundry, selector: {text: {}}}
     tag: {example: washer-done, selector: {text: {}}}
     url: {example: /lovelace/laundry, selector: {text: {}}}
+    image: {example: /api/camera_proxy/camera.front_door, selector: {text: {}}}
+    actions: {example: '[{"action": "UNLOCK_DOOR", "title": "Unlock"}]', selector: {object: {}}}
     live_update: {example: true, selector: {boolean: {}}}
     critical_text: {example: "45%", selector: {text: {}}}
     progress: {example: 45, selector: {number: {min: 0, max: 1000000, mode: box}}}

@@ -1,0 +1,20 @@
+{
+  "actions": [
+    {
+      "action": "UNLOCK_DOOR",
+      "icon": "sfsymbols:lock.open",
+      "title": "Unlock"
+    },
+    {
+      "action": "IGNORE",
+      "destructive": true,
+      "title": "Ignore"
+    }
+  ],
+  "device_id": "Kitchen iPhone",
+  "image": "/api/camera_proxy/camera.front_door",
+  "interruption_level": "time_sensitive",
+  "message": "Someone is at the door",
+  "tag": "door",
+  "title": "Front door"
+}

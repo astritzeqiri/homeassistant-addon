@@ -1,5 +1,34 @@
 # Home Assistant Live Activities build tracker
 
+## Reliability, alerts, entities, rich notifications and Apple Watch — 2026-12-24 (integration 0.9.0 / provider 0.5.0 / build 19)
+
+User asked for improvements 1 to 9 of the review, then approved releasing all of it. No real push was sent and the live Home Assistant was not changed.
+
+- **Background listening.** Token and activity listeners start when the app process launches, not from a view, so a remote start that wakes the app can report its update token. Uploads ask iOS for background time.
+- **Out-of-date marker.** `stale_minutes` (15 to 480, default 60) replaces the deadline as the stale date. Unchanged activities are pushed again after half that time.
+- **Deleted users.** Deleting a Home Assistant user removes their phones, live and at startup. Deactivated users keep theirs.
+- **Alerts.** Up to four conditions per activity light up the phone during a run. The dashboard has an editor and the preview shows which are true.
+- **Eight-hour limit.** `restart_at_limit` starts a replacement that keeps the run's values. On in the 3D print preset.
+- **Fallback.** `fallback_notification` sends one ordinary notification when a start is not confirmed in three minutes. Off by default.
+- **Entities and provider check.** Push provider, one per activity, and two per phone. The provider is checked every five minutes and a repair issue appears after two failures, also for external providers.
+- **Rich notifications.** Time-sensitive, signed pictures and up to four buttons, with a new notification service extension (`com.astritzeqiri.homeassistantaddon.notifications`). A failed press shows a second notification.
+- **Apple Watch and CarPlay.** A small card from the same blocks on iOS 18 and later, with a matching dashboard preview. Seven shared cases keep both in line.
+
+Verified on the release versions:
+
+- [x] macOS host: all HA unit tests and 34 dashboard unit tests passed, and the builder, designer, layout and reliability browser checks passed, run two at a time. Five at once made two of them time out.
+- [x] HA Core 2026.11.0 container without network, fixture APNs only: 28 provider tests, and the core, custom, dispatch, managed-provider and new reliability smokes.
+- [x] iOS 27.2 Home Live Activities QA simulator, Xcode 27.2: all 61 Swift tests passed, 12 of them new. They call the notification extension directly with a fake web server: buttons, a second address, a refused cross-server redirect, and a missing or broken picture. An unsigned Release build for iPhone compiled.
+- [x] Same simulator, simulated pushes with fixture content: the banner said Time Sensitive and showed both buttons. The button category was registered by a temporary test, because the simulator did not run the extension. With no home connected, a press woke the app in the background and showed "The button did not work". No equipment was involved.
+- Note: `overlappingSyncsRunOnceOnOneConnection` took 55 to 155 seconds in most runs, on 0.8.15 too, and under two seconds in one. The cause was not found.
+
+Open, on a signed iPhone with approval (steps in [iphone-acceptance.md](docs/iphone-acceptance.md)):
+
+- [ ] Update token reported with the app closed.
+- [ ] Out-of-date marker, alerts, restart at the limit and fallback notification.
+- [ ] Notification picture and buttons through the real extension, Focus behaviour, and presses from the Lock Screen.
+- [ ] Small card on a paired Apple Watch and in CarPlay.
+
 ## Integration 0.8.15 and TestFlight 1.0 (18) release — 2026-12-21
 
 - User explicitly approved releasing both sets of changes below. Bumped the integration manifest to 0.8.15 and CURRENT_PROJECT_VERSION to 18, regenerated the Xcode project and committed `c970dad`. Pushed main and the matching annotated tag `v0.8.15`; published [GitHub release v0.8.15](https://github.com/astritzeqiri/homeassistant-addon/releases/tag/v0.8.15), which GitHub reports as the latest release.

@@ -112,7 +112,7 @@ const swatches = {
   brown: "#d2ad8a", black: "#5b6475", white: "#f5f8ff", primary: "#f5f8ff", secondary: "#b8c4d9",
 };
 // Fallback for older integrations and demo data. Kept in sync with core.view.PRESENTATION.
-const presentationPolicy = Object.freeze({ max_height: 160, lock_padding: 14, expanded_insets: 35, max_blocks: 8, densities: 3 });
+const presentationPolicy = Object.freeze({ max_height: 160, lock_padding: 14, expanded_insets: 35, max_blocks: 8, densities: 3, small_width: 152, small_height: 70 });
 // Layouts tried in order, as ActivityCard.layouts on the phone: tight text tries 28 pt tile pictures before 14 pt ones.
 const previewLayouts = Object.freeze([[0, false], [1, false], [2, true], [2, false]]);
 const layoutNames = ["Comfortable", "Compact", "Tight", "Tightest"];
@@ -123,7 +123,22 @@ const blockNames = {
 const editFieldNames = {
   name: "Name", devices: "Who gets it", active: "When it runs", accent: "Accent colour", url: "Open when tapped",
   actions: "Button actions", min_update_seconds: "Update interval", max_hours: "Maximum duration", dismissal: "Dismissal",
+  alerts: "Alerts", stale_minutes: "Out-of-date marker", restart_at_limit: "Restart at the time limit",
+  fallback_notification: "Fallback notification",
 };
+
+// What the Apple Watch and CarPlay card shows. ActivityView.small in ActivityPresentation.swift uses the same rules.
+function smallSummary(content) {
+  const blocks = (content?.blocks || []).flatMap((block) => (block.type === "columns" ? block.items : [block]));
+  const first = (type) => blocks.find((block) => block.type === type);
+  const header = first("header"), text = first("text"), progress = first("progress"), timer = first("timer");
+  const row = first("rows")?.items[0], tile = first("tiles")?.items[0];
+  const title = header?.title ?? text?.text ?? "Home Assistant";
+  const detail = header?.subtitle ?? (header?.title != null ? text?.text : undefined)
+    ?? (row && `${row.label} ${row.value}`) ?? (tile && [tile.title, tile.subtitle].filter(Boolean).join(" · "));
+  return { symbol: header?.symbol, title, status: header?.status, progress, timer,
+    detail: progress || timer ? undefined : detail, color: header?.color };
+}
 
 function changedPaths(before, after, path = [], out = []) {
   if (out.length >= 6 || JSON.stringify(before) === JSON.stringify(after)) return out;
@@ -1028,7 +1043,7 @@ class HomeLiveActivities extends HTMLElement {
           </div>
           <p class="preview-message preview-help" id="preview-help"></p>
           <div class="preview-options">
-            <label>Surface<select id="preview-surface"><option value="lock">Lock Screen</option><option value="expanded">Expanded Island</option></select></label>
+            <label>Surface<select id="preview-surface"><option value="lock">Lock Screen</option><option value="expanded">Expanded Island</option><option value="small">Apple Watch and CarPlay</option></select></label>
             <label>Card width<select id="preview-width"><option value="320">320 pt</option><option value="371" selected>371 pt</option><option value="408">408 pt</option></select></label>
             <label>Text<select id="preview-text"><option value="normal">Default</option><option value="large">Large · XXXL</option></select></label>
           </div>
@@ -1522,6 +1537,7 @@ class HomeLiveActivities extends HTMLElement {
         const count = def.calendars?.length || 0;
         return count ? `${plural(count, "calendar")} · ${def.calendar_days ?? 7} days ahead` : "None";
       }
+      case "alerts": return def.alerts?.length ? plural(def.alerts.length, "alert") : "None";
       case "timing":
         return `Every ${def.min_update_seconds ?? 30} s · up to ${def.max_hours ?? 8} h · ${
           (def.dismissal ?? "immediate") === "immediate" ? "removed when it ends" : "kept when it ends"}`;
@@ -1601,11 +1617,16 @@ class HomeLiveActivities extends HTMLElement {
           <button type="button" class="secondary" data-action="add-calendar">${icon("plus")} Add calendar</button>
           <label class="inline-field">Days ahead<input type="number" inputmode="numeric" data-path="calendar_days" data-number min="1" max="31" value="${esc(def.calendar_days ?? 7)}"></label>
         </div>`, this.isOpen("calendars"))}
+      ${this.card("alerts", "bell-ring-outline", "Alerts", this.alertFields(def), this.isOpen("alerts"))}
       ${this.card("timing", "timer-sand", "Timing and dismissal", `
         <div class="grid">
           <label>Seconds between updates<input type="number" inputmode="numeric" data-path="min_update_seconds" data-number min="10" max="3600" value="${esc(def.min_update_seconds ?? 30)}"></label>
           <label>Maximum duration (hours)<input type="number" inputmode="decimal" data-path="max_hours" data-number min="0.25" max="8" step="any" value="${esc(def.max_hours ?? 8)}"></label>
+          <label>Mark as out of date after (minutes)<input type="number" inputmode="numeric" data-path="stale_minutes" data-number min="15" max="480" value="${esc(def.stale_minutes ?? 60)}"></label>
         </div>
+        <p class="hint">${icon("information-outline")}<span>While nothing changes, Home Assistant confirms the content in time. The marker appears when the phone stops hearing from it.</span></p>
+        ${this.toggle("restart_at_limit", "Start again at the time limit", "iOS ends an activity after 8 hours. A new one takes its place while the conditions are still true, and the phone alerts for it.", def.restart_at_limit)}
+        ${this.toggle("fallback_notification", "Send a notification when the activity cannot start", "For phones that did not show the activity within a few minutes.", def.fallback_notification)}
         ${choice("dismissal", "After the activity ends", [["immediate", "Remove immediately"], ["default", "Keep final state on Lock Screen"]], def.dismissal ?? "immediate")}`,
         this.isOpen("timing"))}
       ${this.jsonEditor()}`;
@@ -1838,6 +1859,29 @@ class HomeLiveActivities extends HTMLElement {
     </div>`;
   }
 
+  toggle(path, label, help, on, attributes = "") {
+    return `<label class="switch switch-row"><input type="checkbox" role="switch" data-path="${path}" ${attributes} ${on ? "checked" : ""}>
+      <span class="track" aria-hidden="true"><span class="thumb"></span></span><span>${label}${help ? `<small>${help}</small>` : ""}</span></label>`;
+  }
+
+  alertFields(def) {
+    const alerts = Array.isArray(def.alerts) ? def.alerts : [];
+    const max = this.data.limits?.max_alerts ?? 4;
+    return `<p class="hint">${icon("information-outline")}<span>The phone lights up and shows the message when a condition becomes true during a run. Each alert waits five minutes before it can repeat.</span></p>
+      <div class="items">${alerts.map((alert, index) => `
+        <div class="item">
+          <div class="item-head"><strong>${esc(boundValue(alert.message) || "Alert " + (index + 1))}</strong>
+            <button type="button" class="icon-button small" data-action="remove" data-path="alerts.${index}" aria-label="Remove alert">${icon("close")}</button></div>
+          ${this.conditionEditor(`alerts.${index}.when`, alert.when)}
+          <div class="grid">
+            ${field(`alerts.${index}.message`, "Message", alert.message, 'required placeholder="The print is paused"')}
+            ${field(`alerts.${index}.title`, "Title", alert.title, 'placeholder="The activity’s name"')}
+          </div>
+          ${this.toggle(`alerts.${index}.sound`, "Play a sound", "", alert.sound !== false, "data-default-on")}
+        </div>`).join("")}</div>
+      <div class="add-row"><button type="button" class="secondary" data-action="add-alert" ${alerts.length >= max ? "disabled" : ""}>${icon("plus")} Add alert</button></div>`;
+  }
+
   triggerFields(active) {
     return `${this.conditionEditor("active", active)}
       <p class="hint">${icon("information-outline")}<span>The activity starts when these conditions become true and ends when they become false.</span></p>`;
@@ -1860,7 +1904,7 @@ class HomeLiveActivities extends HTMLElement {
   conditionEditor(path, value, optional = false) {
     const state = this.conditionState(path, value);
     return `<div class="condition-editor" data-condition="${path}" data-optional="${optional}">
-      <div class="condition-toolbar"><strong>${optional ? "Show when" : "Conditions"}</strong>
+      <div class="condition-toolbar"><strong>${optional ? "Show when" : path === "active" ? "Conditions" : "Alert when"}</strong>
         <div class="condition-modes" role="group" aria-label="Condition editor">
           <button type="button" class="link" data-action="condition-mode" data-path="${path}" data-mode="visual" aria-pressed="${state.mode === "visual"}">${icon("form-select")} Visual</button>
           <button type="button" class="link" data-action="condition-mode" data-path="${path}" data-mode="template" aria-pressed="${state.mode === "template"}">${icon("code-braces")} Template</button>
@@ -1880,7 +1924,7 @@ class HomeLiveActivities extends HTMLElement {
     const remove = root ? "" : `<button type="button" class="icon-button" data-action="condition-remove" data-path="${path}" data-rule="${location}" aria-label="Remove condition">${icon("delete-outline")}</button>`;
     if (rule.type === "group") return `<div class="condition-group">
       <div class="condition-toolbar">${select("match", "Match", [["all", "All conditions (AND)"], ["any", "Any condition (OR)"]], rule.match)}${remove}</div>
-      <div class="condition-rules">${rule.rules.length ? rule.rules.map((child, index) => this.conditionRule(child, path, location ? `${location}.rules.${index}` : `rules.${index}`)).join("") : `<p class="hint">${path === "active" ? "Add a condition to decide when this activity runs." : "Always shown. Add a condition to show it only at certain times."}</p>`}</div>
+      <div class="condition-rules">${rule.rules.length ? rule.rules.map((child, index) => this.conditionRule(child, path, location ? `${location}.rules.${index}` : `rules.${index}`)).join("") : `<p class="hint">${path === "active" ? "Add a condition to decide when this activity runs." : path.startsWith("alerts.") ? "Add a condition to decide when the phone alerts." : "Always shown. Add a condition to show it only at certain times."}</p>`}</div>
       <button type="button" class="condition-add" data-action="condition-add" data-path="${path}" data-rule="${location}">${icon("plus")} Add condition</button>
     </div>`;
     const key = `condition-rule:${path}:${location}`;
@@ -1898,7 +1942,7 @@ class HomeLiveActivities extends HTMLElement {
 
   writeCondition(path) {
     const state = this.conditionEditors.get(path);
-    const optional = path !== "active";
+    const optional = path !== "active" && !path.startsWith("alerts.");
     const value = state.root.rules.length ? conditionTemplate(state.root) : optional ? undefined : "";
     setPath(this.draft, path, value);
     state.source = value;
@@ -1999,6 +2043,7 @@ class HomeLiveActivities extends HTMLElement {
       return `<article class="delivery-phone"><h4>${esc(phoneName(id))}</h4>
         <p><strong>${esc(label)}</strong></p><p>${esc(help)}</p>
         <p class="muted">${esc(observed)} Update token: ${record.update_token_ready ? "registered" : "missing"}.</p>
+        ${record.fallback === "sent" ? "<p>The activity did not appear in time, so an ordinary notification was sent instead.</p>" : ""}
         ${record.ended_at ? `<p>Server lifecycle closed: ${esc(displayTime(record.ended_at))}. This does not confirm removal from the Lock Screen.</p>` : ""}
         <details><summary>Recent delivery events</summary>
           <p>Request: ${esc(displayTime(record.requested_at))} · Deadline: ${esc(displayTime(record.deadline))}</p>
@@ -2111,10 +2156,44 @@ class HomeLiveActivities extends HTMLElement {
     }).join("");
   }
 
+  smallCard(content, accent) {
+    const summary = smallSummary(content);
+    const color = this.tint(summary.color, accent);
+    const timer = summary.timer ? `<strong class="pv-small-timer" style="color:${this.tint(summary.timer.color, accent)}">${esc(this.timerText(summary.timer))}</strong>` : "";
+    const percent = summary.progress ? Math.round(Math.min(1, Math.max(0, summary.progress.value)) * 100) : 0;
+    return `<div class="pv-small-line">${summary.symbol ? this.symbol(summary.symbol, color) : ""}<strong class="pv-small-title">${esc(summary.title)}</strong></div>
+      ${summary.status || (summary.progress && timer) ? `<div class="pv-small-line pv-small-status"><strong style="color:${color}">${esc(summary.status || "")}</strong>${summary.progress ? timer : ""}</div>` : ""}
+      ${summary.progress ? `<div class="pv-small-line"><div class="pv-bar"><span style="width:${percent}%;background:${this.tint(summary.progress.color, accent)}"></span></div><strong>${esc(summary.progress.text ?? `${percent}%`)}</strong></div>`
+        : timer || (summary.detail ? `<div class="pv-muted pv-small-detail">${esc(summary.detail)}</div>` : "")}`;
+  }
+
+  fitSmallPreview(phone) {
+    const { small_width: width, small_height: height } = { ...presentationPolicy, ...this.previewPolicy };
+    const card = phone.querySelector(".small-card");
+    phone.style.width = "";
+    phone.style.zoom = 1;
+    card.style.width = `${width}px`;
+    card.style.maxHeight = `${height}px`;
+    const needed = card.scrollHeight;
+    const overflow = needed > height + 0.5;
+    const status = this.find("preview-fit");
+    status.classList.toggle("error", overflow);
+    status.textContent = overflow
+      ? `Too much content: about ${Math.ceil(needed)} / ${height} pt on the smallest watch.`
+      : `About ${Math.ceil(needed)} / ${height} pt · Shows the title, status and progress, timer or first detail. Buttons stay on the iPhone. Needs iOS 18.`;
+    const guidance = this.find("preview-guidance");
+    if (guidance) { guidance.hidden = true; guidance.innerHTML = ""; }
+    return { small: true, height: needed, overflow };
+  }
+
   fitPreview() {
     const host = this.find("phone");
     const phone = host?.querySelector(".phone");
     if (!phone) return;
+    const small = this.find("preview-surface")?.value === "small";
+    phone.classList.toggle("pv-small-surface", small);
+    for (const id of ["preview-width", "preview-text"]) if (this.find(id)) this.find(id).disabled = small;
+    if (small) return this.fitSmallPreview(phone);
     const width = Number(this.find("preview-width")?.value || 371);
     const expanded = this.find("preview-surface")?.value === "expanded";
     const large = this.find("preview-text")?.value === "large";
@@ -2195,6 +2274,7 @@ class HomeLiveActivities extends HTMLElement {
           <div class="live-card">${previewLayouts.filter(([density]) => density < this.previewPolicy.densities).map(([density, roomy], index) =>
             `<div class="pv-content${roomy ? " pv-roomy-art" : ""}" data-density="${density}" ${index ? "hidden" : ""}>${blocks.length ? this.previewBlocks(blocks, accent, density)
               : '<p class="pv-muted">Render the preview to see your activity.</p>'}</div>`).join("")}</div>
+          <div class="small-card">${this.smallCard(content, accent)}</div>
           ${content?.url ? `<div class="pv-muted pv-url">${icon("gesture-tap")} Opens ${esc(content.url)}</div>` : ""}
         </div>
       </div>`;
@@ -2524,6 +2604,8 @@ class HomeLiveActivities extends HTMLElement {
       this.structural(() => {
         block.items = Array.isArray(block.items) ? "{{ [] }}" : [this.newBlockItem(block.type)];
       });
+    } else if (action === "add-alert") {
+      this.structural(() => { def.alerts = [...(def.alerts || []), { when: "", message: "" }]; });
     } else if (action === "add-calendar") {
       this.structural(() => { def.calendars = [...(def.calendars || []), { entity_id: "" }]; });
     } else if (action === "apply-json") {
@@ -2757,7 +2839,7 @@ class HomeLiveActivities extends HTMLElement {
     if (target.dataset.conditionTemplate) {
       const path = target.dataset.conditionTemplate;
       const value = target.value;
-      setPath(this.draft, path, value || (path === "active" ? "" : undefined));
+      setPath(this.draft, path, value || (path === "active" || path.startsWith("alerts.") ? "" : undefined));
       const state = this.conditionEditors.get(path);
       state.source = getPath(this.draft, path);
       this.markDirty();
@@ -2807,7 +2889,8 @@ class HomeLiveActivities extends HTMLElement {
     const path = target.dataset.path;
     if (!path) return;
     let value;
-    if (target.type === "checkbox") value = target.checked || undefined;
+    if ("defaultOn" in target.dataset) value = target.checked ? undefined : false;
+    else if (target.type === "checkbox") value = target.checked || undefined;
     else if ("number" in target.dataset) value = target.value === "" ? undefined : Number(target.value);
     else {
       value = target.value.trim();
@@ -3609,6 +3692,21 @@ const styles = `
   .pv-content[data-density="2"] .pv-wide .pv-image { width: 17px; }
   .pv-large-text .pv-content { --pv-scale: 1.35; }
   .pv-large-text .pv-content[data-density="2"] { --pv-scale: 1.24; }
+  .small-card { display: none; }
+  .pv-small-surface .lock-clock, .pv-small-surface .island, .pv-small-surface .live-card, .pv-small-surface .pv-url { display: none; }
+  .pv-small-surface .phone-screen { padding: 24px 0; }
+  .pv-small-surface .small-card { display: flex; flex-direction: column; justify-content: center; gap: 2px; box-sizing: border-box; margin: 0 auto;
+    padding: 6px 10px; border-radius: 16px; overflow: hidden; background: #141c21; color: #f5f8ff; font-size: 12px; line-height: 1.2; }
+  .pv-small-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .pv-small-line .sf ha-icon { --mdc-icon-size: 14px; }
+  .pv-small-line .pv-bar { flex: 1; }
+  .pv-small-title, .pv-small-status strong:first-child, .pv-small-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pv-small-title { font-size: 14px; }
+  .pv-small-status { justify-content: space-between; }
+  .pv-small-timer { font-variant-numeric: tabular-nums; }
+  .switch-row { white-space: normal; align-items: flex-start; padding-block: 6px; }
+  .switch-row .track { flex: none; }
+  .switch-row small { display: block; font-weight: 400; margin-top: 2px; }
   .pv-expanded .lock-clock, .pv-expanded .island { display: none; }
   .pv-expanded .phone-screen { padding-top: 18px; }
   .pv-expanded .live-card { background: #000; }

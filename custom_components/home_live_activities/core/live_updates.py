@@ -549,7 +549,7 @@ def from_notify(target: str, message: Any, title: Any, data: Any) -> dict[str, A
     """Turn a Companion app notify call into ``send_notification`` data for one phone or all.
 
     A Live Activity call keeps its fields. An ordinary notification keeps the fields this app shows
-    (subtitle, group, tag, url, and push sound and interruption level) and drops the others."""
+    (subtitle, group, tag, url, image, actions, and push sound and interruption level) and drops the others."""
     if data is not None and not isinstance(data, dict):
         raise _fail("data must be a mapping")
     data = dict(data or {})
@@ -566,6 +566,33 @@ def from_notify(target: str, message: Any, title: Any, data: Any) -> dict[str, A
     sound = push.get("sound")
     if sound == "none" or (isinstance(sound, dict) and sound.get("name") == "none"):
         raw["sound"] = False
-    if push.get("interruption-level") == "passive":
-        raw["interruption_level"] = "passive"
+    # Critical alerts need Apple's permission for the app, so time-sensitive is the closest it has.
+    level = {"passive": "passive", "time-sensitive": "time_sensitive", "critical": "time_sensitive"}.get(
+        str(push.get("interruption-level")))
+    if level:
+        raw["interruption_level"] = level
+    attachment = data.get("attachment") if isinstance(data.get("attachment"), dict) else {}
+    image = data.get("image") or attachment.get("url")
+    if notifications.valid_image(image):
+        raw["image"] = image
+    if actions := _notification_actions(data.get("actions")):
+        raw["actions"] = actions
     return raw
+
+
+def _notification_actions(value: Any) -> list[dict[str, Any]]:
+    """The Companion app buttons an ordinary notification can show here. Replies and links are left out."""
+    kept: list[dict[str, Any]] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict) or item.get("action") in ("REPLY", "URI") or item.get("uri"):
+            continue
+        action = {name: item[name] for name in notifications.ACTION_FIELDS if item.get(name) is not None}
+        if isinstance(action.get("title"), str):
+            action["title"] = action["title"].strip()[:40]
+        try:
+            notifications._actions([action])
+        except ContractError:
+            continue
+        if all(action["action"] != other["action"] for other in kept):
+            kept.append(action)
+    return kept[:notifications.MAX_ACTIONS]

@@ -24,6 +24,9 @@ LOG = logging.getLogger(__name__)
 DOMAIN = "home_live_activities"
 CONF_PROVIDER_ADDON = "provider_addon"
 ISSUE_UNAVAILABLE = "provider_unavailable"
+ISSUE_EXTERNAL = "external_provider_unavailable"
+# One missed check can be an add-on update or a restart; two in a row, five minutes apart, are not.
+FAILURES_BEFORE_ISSUE = 2
 RECOVERY_ATTEMPTS = 15
 
 
@@ -182,8 +185,29 @@ async def async_recover(hass: HomeAssistant, entry: ConfigEntry) -> str:
 @callback
 def async_mark_healthy(hass: HomeAssistant, outcome: str = "healthy") -> None:
     ir.async_delete_issue(hass, DOMAIN, ISSUE_UNAVAILABLE)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_EXTERNAL)
     async_forget_status(hass)
     hass.data.setdefault(f"{DOMAIN}_provider_health", {})["state"] = outcome
+
+
+@callback
+def async_report(hass: HomeAssistant, entry: ConfigEntry, state: str) -> None:
+    """Raise or clear the repair issue after a periodic check, for managed and external providers."""
+    health = hass.data.setdefault(f"{DOMAIN}_provider_health", {})
+    if state not in ("unreachable", "unauthorized"):
+        health["failures"] = 0
+        if state != "not_configured":
+            ir.async_delete_issue(hass, DOMAIN, ISSUE_UNAVAILABLE)
+            ir.async_delete_issue(hass, DOMAIN, ISSUE_EXTERNAL)
+            health["state"] = "healthy"
+        return
+    health["failures"] = health.get("failures", 0) + 1
+    if health["failures"] < FAILURES_BEFORE_ISSUE:
+        return
+    issue = ISSUE_UNAVAILABLE if entry.options.get(CONF_PROVIDER_ADDON) else ISSUE_EXTERNAL
+    health["state"] = f"provider_{state}"
+    ir.async_create_issue(hass, DOMAIN, issue, is_fixable=False, severity=ir.IssueSeverity.ERROR,
+                          translation_key=issue, translation_placeholders={"reason": state})
 
 
 STATUS_TTL = 30.0
@@ -208,7 +232,8 @@ async def async_provider_status(hass: HomeAssistant, entry: ConfigEntry) -> dict
     else:
         transport = health.body.get("transport")
         status = {"state": "apple" if transport == "apns" else "test" if transport == "fixture" else "unknown",
-                  "environment": health.body.get("environment")}
+                  "environment": health.body.get("environment"),
+                  "features": [item for item in health.body.get("features") or () if isinstance(item, str)]}
     cache.update(url=url, at=now, status=status)
     return status
 

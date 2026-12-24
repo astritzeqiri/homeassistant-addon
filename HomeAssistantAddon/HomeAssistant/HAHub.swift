@@ -44,15 +44,29 @@ final class HAHub {
     @ObservationIgnored private var idle: [UUID: Line] = [:]
     @ObservationIgnored private var working: [UUID: (endpoint: UUID, since: ContinuousClock.Instant)] = [:]
 
-    init(client: HAClient = HAClient()) {
+    @ObservationIgnored private let originsFile: URL?
+
+    init(client: HAClient = HAClient(), originsFile: URL? = nil) {
         self.client = client
+        self.originsFile = originsFile
     }
 
     func reload() async {
         do {
             profiles = try await client.profiles()
             loadError = nil
+            shareOrigins()
         } catch { loadError = Self.message(error) }
+    }
+
+    /// Lets the notification extension load pictures from the addresses this app has verified.
+    private func shareOrigins() {
+        var origins: [String: [URL]] = [:]
+        for profile in profiles {
+            guard let installation = profile.liveActivityInstallationID else { continue }
+            origins[installation, default: []] += profile.orderedEndpoints.map(\.origin.url)
+        }
+        RichNotification.save(origins, file: originsFile)
     }
 
     func connect(address: String, target: HAClient.Enrollment) async throws -> HAProfile {

@@ -18,26 +18,34 @@ This module has no Home Assistant imports, so it is tested directly.
 Each period in which ``active`` is true is one *run* with its own activity key,
 ``custom:<id>:<UTC start>``. Finished keys are never reopened by the engine, so
 when a phone's activity ends early (dismissed, the eight-hour limit, or a
-button that ends it) it stays ended until the next run.
+button that ends it) it stays ended until the next run. With
+``restart_at_limit`` the time limit starts a new run that keeps the button
+values, except on phones that dismissed the activity.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import contract, view
+from . import contract, notifications, view
 from .contract import ContractError
 from .engine import Engine, supports
 
 DEFINITION_FIELDS = {
     "id", "name", "enabled", "devices", "active", "accent", "url", "blocks", "compact", "actions",
     "calendars", "calendar_days", "max_hours", "min_update_seconds", "dismissal",
+    "stale_minutes", "alerts", "restart_at_limit", "fallback_notification",
 }
+ALERT_FIELDS = {"when", "title", "message", "sound"}
+MAX_ALERTS = 4
+# A condition that flickers, for example while its entity is briefly unavailable, alerts once.
+ALERT_PAUSE = timedelta(minutes=5)
 ACTION_FIELDS = {"action", "data", "set", "end"}
 CALENDAR_FIELDS = {"entity_id", "label", "detail", "symbol", "image", "color"}
 # Fields of an item or block that the server reads and the phone never sees.
@@ -145,6 +153,9 @@ def validate_definition(raw: Any) -> dict[str, Any]:
         "actions": raw.get("actions") or {}, "calendars": raw.get("calendars") or [],
         "calendar_days": raw.get("calendar_days", 7), "max_hours": raw.get("max_hours", 8),
         "min_update_seconds": raw.get("min_update_seconds", 30), "dismissal": raw.get("dismissal", "immediate"),
+        "stale_minutes": raw.get("stale_minutes", contract.STALE_MINUTES), "alerts": raw.get("alerts") or [],
+        "restart_at_limit": raw.get("restart_at_limit", False),
+        "fallback_notification": raw.get("fallback_notification", False),
     }
     if not isinstance(definition["name"], str) or not 0 < len(definition["name"]) <= 64:
         raise ContractError("invalid_field", f"{where}: name must be 1-64 characters")
@@ -235,7 +246,33 @@ def validate_definition(raw: Any) -> dict[str, Any]:
         raise ContractError("invalid_field", f"{where}: min_update_seconds must be between 10 and 3600")
     if definition["dismissal"] not in contract.DISMISSALS:
         raise ContractError("invalid_field", f"{where}: dismissal must be immediate or default")
+    stale, (low, high) = definition["stale_minutes"], contract.STALE_RANGE
+    if isinstance(stale, bool) or not isinstance(stale, int) or not low <= stale <= high:
+        raise ContractError("invalid_field", f"{where}: stale_minutes must be between {low} and {high}")
+    for name in ("restart_at_limit", "fallback_notification"):
+        if not isinstance(definition[name], bool):
+            raise ContractError("invalid_field", f"{where}: {name} must be true or false")
+    _check_alerts(definition["alerts"], where)
     return definition
+
+
+def _check_alerts(alerts: Any, where: str) -> None:
+    if not isinstance(alerts, list) or len(alerts) > MAX_ALERTS:
+        raise ContractError("invalid_field", f"{where}: alerts must list at most {MAX_ALERTS} alerts")
+    for index, alert in enumerate(alerts):
+        at = f"{where}: alerts[{index}]"
+        if not isinstance(alert, dict) or set(alert) - ALERT_FIELDS:
+            raise ContractError("invalid_field", f"{at} may set when, title, message and sound")
+        if not is_template(alert.get("when")):
+            raise ContractError("invalid_field", f"{at}.when must be a template that turns true")
+        if not isinstance(alert.get("message"), str) or not 0 < len(alert["message"].strip()) <= 1000:
+            raise ContractError("invalid_field", f"{at}.message must be text or a template")
+        if alert.get("title") is not None and not (isinstance(alert["title"], str) and len(alert["title"]) <= 1000):
+            raise ContractError("invalid_field", f"{at}.title must be text or a template")
+        if not isinstance(alert.get("sound", True), bool):
+            raise ContractError("invalid_field", f"{at}.sound must be true or false")
+    if len({alert["when"] for alert in alerts}) != len(alerts):
+        raise ContractError("invalid_field", f"{where}: each alert needs its own condition")
 
 
 def validate_definitions(raw: Any) -> dict[str, dict[str, Any]]:
@@ -400,6 +437,7 @@ class Rendered:
     warnings: list[str] = field(default_factory=list)
     # Preview-only provenance; never included in the ActivityKit content or stored definition.
     block_paths: list[str | None] = field(default_factory=list)
+    alerts: list[dict[str, Any]] = field(default_factory=list)
 
 
 class _Builder:
@@ -629,6 +667,43 @@ def build_content(definition: dict[str, Any], values: dict[str, Any], zone: Zone
             return Rendered(None, builder.warnings + [str(err)])
 
 
+def build_alerts(definition: dict[str, Any], values: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The definition's alerts with rendered ``when``, ``title`` and ``message``, ready for ``reconcile``.
+
+    ``on`` is ``None`` when the condition could not be rendered. The key follows the condition,
+    so reordering alerts during a run does not mix up which of them were already sent.
+    """
+    return [{
+        "key": hashlib.sha256(alert["when"].encode()).hexdigest()[:12], "on": truthy(value.get("when")),
+        "title": _clean(value.get("title"), 120) or definition["name"][:120],
+        "body": _clean(value.get("message"), 120) or "Check your activity", "sound": alert.get("sound", True),
+    } for alert, value in zip(definition["alerts"], values)]
+
+
+def due_alert(run: dict[str, Any], alerts: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+    """Record each alert's condition and return the first alert whose condition has just turned true.
+
+    A condition seen for the first time in a run only sets the starting point: the start of
+    the activity already alerts.
+    """
+    saved, due = run.get("alerts") or {}, None
+    state: dict[str, Any] = {}
+    for alert in alerts:
+        before = saved.get(alert["key"])
+        if alert["on"] is None:
+            if before is not None:
+                state[alert["key"]] = before
+            continue
+        entry = {"on": alert["on"], "at": before["at"] if before else None}
+        if before is not None and alert["on"] and not before["on"] and (
+                before["at"] is None or contract.parse_utc(before["at"], "at") + ALERT_PAUSE <= now):
+            entry["at"] = contract.iso(now)
+            due = due or alert
+        state[alert["key"]] = entry
+    run["alerts"] = state
+    return due
+
+
 def same_content(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
     """Equal, ignoring timer drift under 30 s, so a recomputed end time is not a push."""
     if old is None:
@@ -671,7 +746,15 @@ def run_key(definition: dict[str, Any], now: datetime) -> str:
 
 def new_run(definition: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {"key": run_key(definition, now), "started_at": contract.iso(now), "sent_at": None,
-            "vars": {}, "presses": [], "ended": False}
+            "vars": {}, "presses": [], "ended": False, "alerts": {}}
+
+
+def continued_run(engine: Engine, definition: dict[str, Any], run: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The run that takes over at the time limit. Phones that dismissed the activity stay without it."""
+    dismissed = [record["device_id"] for record in engine.data["activities"].values()
+                 if record["activity_key"] == run["key"] and record["status"] == "dismissed_on_device"]
+    return {**new_run(definition, now), "vars": run["vars"], "presses": run["presses"], "alerts": run.get("alerts", {}),
+            "continued": True, "skip": sorted({*run.get("skip", []), *dismissed})}
 
 
 def _request(event: str, device_id: str, key: str, now: datetime, **fields: Any) -> contract.DispatchRequest:
@@ -695,6 +778,15 @@ async def end_run(engine: Engine, definition_id: str, runs: dict[str, Any], now:
         await end_phones(engine, run["key"], now, dismissal=dismissal, content=content)
 
 
+async def _notify(engine: Engine, definition: dict[str, Any], alert: dict[str, Any], devices: list[str],
+                  url: str | None) -> None:
+    """Send an activity's alert as an ordinary notification, where the activity itself cannot show it."""
+    if devices:
+        await engine.notify(notifications.Notification(
+            targets=tuple(devices), title=alert["title"], message=alert["body"], sound=alert["sound"],
+            group=definition["id"], url=url if notifications.valid_url(url) else None))
+
+
 async def restore(engine: Engine, definition: dict[str, Any], runs: dict[str, Any], *,
                   user_id: str, device_id: str, lifecycle_id: str, active: bool | None,
                   content: dict[str, Any] | None) -> dict[str, Any]:
@@ -711,19 +803,30 @@ async def restore(engine: Engine, definition: dict[str, Any], runs: dict[str, An
 
 
 async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, Any], *, active: bool | None,
-                    content: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
+                    content: dict[str, Any] | None, now: datetime,
+                    alerts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Bring each target phone in line with the rendered activity.
 
     ``active`` is ``None`` when it could not be rendered; an existing run is then
     left as it is and nothing new starts. Returns a status, with ``retry_at`` when
-    an update is held back by ``min_update_seconds``.
+    an update is held back by ``min_update_seconds`` or the activity restarts at its limit.
+
+    An alert goes out with an update. Apple has no alert for ending an activity, so one that
+    turns true as the run ends is an ordinary notification, as it is on a phone whose activity
+    cannot be updated now. A phone that dismissed the activity gets no alerts.
     """
     ident = definition["id"]
     run = runs.get(ident)
     if not definition["enabled"] or active is False:
         if run is not None:
+            alert = due_alert(run, alerts or [], now) if definition["enabled"] and not run.get("ended") else None
+            told = [record["device_id"] for record in engine.data["activities"].values()
+                    if record["activity_key"] == run["key"] and record["status"] != "dismissed_on_device"]
             await end_run(engine, ident, runs, now, dismissal=definition["dismissal"],
                           content=None if run.get("ended") else content)
+            if alert:
+                known = [ident for ident in told if ident in engine.data["devices"]]
+                await _notify(engine, definition, alert, known, (content or {}).get("url"))
         return {"state": "disabled" if not definition["enabled"] else "idle"}
     if active is None:
         return {"state": "waiting_for_state", "run": run and run["key"]}
@@ -737,8 +840,17 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
         if not phones:
             return {"state": "no_devices"}
         run = runs[ident] = new_run(definition, now)
+    lifetime = timedelta(hours=definition["max_hours"])
+    deadline = contract.parse_utc(run["started_at"], "started_at") + lifetime
+    if definition["restart_at_limit"] and now >= deadline:
+        old = run
+        run = runs[ident] = continued_run(engine, definition, old, now)
+        await end_phones(engine, old["key"], now)
+        deadline = now + lifetime
     key = run["key"]
-    deadline = contract.parse_utc(run["started_at"], "started_at") + timedelta(hours=definition["max_hours"])
+    alert = due_alert(run, alerts or [], now)
+    wire = {"title": alert["title"], "body": alert["body"], "sound": alert["sound"]} if alert else None
+    told: list[str] = []
     sent_at = contract.parse_utc(run["sent_at"], "sent_at") if run["sent_at"] else None
     hold_until = sent_at + timedelta(seconds=definition["min_update_seconds"]) if sent_at else None
     if run.pop("urgent", False):
@@ -748,13 +860,25 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
     sending: dict[str, Any] = {}
     for device_id in phones:
         record = engine.record(device_id, key)
+        if record is None and device_id in run.get("skip", ()):
+            results[device_id] = "dismissed_on_device"
+            continue
+        if alert and (record["phase"] != "starting" and not engine.can_alert(record)
+                      and record["status"] != "dismissed_on_device" if record else now >= deadline):
+            told.append(device_id)
         if record is None:
             if now >= deadline:
                 results[device_id] = "run_over"
                 continue
-            sending[device_id] = engine.start(_request("start", device_id, key, now, content=content,
-                                                       deadline=contract.iso(deadline)))
+            sending[device_id] = engine.start(_request(
+                "start", device_id, key, now, content=content, deadline=contract.iso(deadline),
+                stale_minutes=definition["stale_minutes"],
+                fallback_notification=definition["fallback_notification"] and not run.get("continued")))
         elif record["phase"] in ("starting", "active"):
+            if wire and device_id not in told:
+                # An alert is worth sending now, whatever min_update_seconds says.
+                sending[device_id] = engine.update(_request("update", device_id, key, now, content=content, alert=wire))
+                continue
             if same_content(record["content"], content):
                 results[device_id] = record["status"]
                 continue
@@ -777,6 +901,10 @@ async def reconcile(engine: Engine, definition: dict[str, Any], runs: dict[str, 
             await engine.end(_request("end", record["device_id"], key, now))
     if sending:
         run["sent_at"] = contract.iso(now)
+    if alert:
+        await _notify(engine, definition, alert, told, content.get("url"))
+    if definition["restart_at_limit"]:
+        retry_at = min(retry_at or deadline, deadline)
     status: dict[str, Any] = {"state": "active", "run": key, "devices": results}
     if retry_at:
         status["retry_at"] = contract.iso(retry_at)
@@ -826,7 +954,7 @@ def delivery_status(engine: Engine, definition: dict[str, Any], runs: dict[str, 
             "requested_at": history[start]["at"] if start is not None else None,
             "observed_at": record.get("observed_at"), "device_state": record.get("device_state"),
             "ended_at": record.get("ended_at"), "deadline": record["deadline"],
-            "update_token_ready": bool(record.get("update_token")),
+            "update_token_ready": bool(record.get("update_token")), "fallback": record.get("fallback"),
             "events": [{"at": entry["at"], "state": entry["status"]} for entry in recent],
         }
     return result

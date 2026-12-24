@@ -6,5 +6,7 @@
     <array><string>$(HA_IMAGE_APP_GROUP)</string></array>
     <key>aps-environment</key>
     <string>development</string>
+    <key>com.apple.developer.usernotifications.time-sensitive</key>
+    <true/>
 </dict>
 </plist>
